@@ -40,6 +40,12 @@ describe('paths', () => {
       expect(fs.statSync(p).mode & 0o777).toBe(0o700)
     } finally { delete process.env.CRIER_HOME }
   })
+  it('crierHome tightens an existing dir to 700', () => {
+    const p = path.join(dir, 'h2')
+    fs.mkdirSync(p, { mode: 0o755 })
+    process.env.CRIER_HOME = p
+    try { crierHome(); expect(fs.statSync(p).mode & 0o777).toBe(0o700) } finally { delete process.env.CRIER_HOME }
+  })
   it('writeJsonAtomic writes with mode and leaves no tmp files', async () => {
     const f = path.join(dir, 'a.json')
     await writeJsonAtomic(f, { a: 1 })
@@ -92,42 +98,42 @@ describe('TaskStore', () => {
   it('transition enforces state machine', async () => {
     const s = await openStore()
     const [r] = await s.push([reply()], 'a') as any
-    expect(s.transition(r.id, 'posted')).toEqual({ ok: false, status: 'pending' })
-    expect(s.transition('nope', 'opened')).toEqual({ ok: false, status: null })
-    expect(s.transition(r.id, 'opened')).toEqual({ ok: true, status: 'opened' })
+    expect(await s.transition(r.id, 'posted')).toEqual({ ok: false, status: 'pending' })
+    expect(await s.transition('nope', 'opened')).toEqual({ ok: false, status: null })
+    expect(await s.transition(r.id, 'opened')).toEqual({ ok: true, status: 'opened' })
     clock = new Date('2026-01-01T01:00:00Z')
-    expect(s.transition(r.id, 'posted', { postedUrl: 'https://x.com/me/status/2' }).ok).toBe(true)
+    expect((await s.transition(r.id, 'posted', { postedUrl: 'https://x.com/me/status/2' })).ok).toBe(true)
     const t = s.list()[0]
     expect(t.postedUrl).toBe('https://x.com/me/status/2')
     expect(t.postedAt).toBe('2026-01-01T01:00:00.000Z')
-    expect(s.transition(r.id, 'cancelled')).toEqual({ ok: false, status: 'posted' })
+    expect(await s.transition(r.id, 'cancelled')).toEqual({ ok: false, status: 'posted' })
   })
 
   it('skipped records reason; pending may be skipped', async () => {
     const s = await openStore()
     const [r] = await s.push([reply()], 'a') as any
-    expect(s.transition(r.id, 'skipped', { skipReason: 'meh' }).ok).toBe(true)
+    expect((await s.transition(r.id, 'skipped', { skipReason: 'meh' })).ok).toBe(true)
     expect(s.list()[0].skipReason).toBe('meh')
   })
 
   it('edit works in pending/opened and shows in result', async () => {
     const s = await openStore()
     const [r] = await s.push([reply({ title: 't' })], 'a') as any
-    expect(s.edit(r.id, 'new body', 'new title')).toEqual({ ok: true, status: 'pending' })
+    expect(await s.edit(r.id, 'new body', 'new title')).toEqual({ ok: true, status: 'pending' })
     const t = s.list()[0]
     expect(t.body).toBe('new body')
     expect(t.title).toBe('new title')
     expect(toResult(t)).toMatchObject({ finalBody: 'new body', finalTitle: 'new title' })
-    s.transition(r.id, 'skipped')
-    expect(s.edit(r.id, 'x')).toEqual({ ok: false, status: 'skipped' })
-    expect(s.edit('nope', 'x')).toEqual({ ok: false, status: null })
+    await s.transition(r.id, 'skipped')
+    expect(await s.edit(r.id, 'x')).toEqual({ ok: false, status: 'skipped' })
+    expect(await s.edit('nope', 'x')).toEqual({ ok: false, status: null })
   })
 
   it('sweep expires and purges old terminal tasks', async () => {
     const s = await openStore()
     await s.push([reply(), reply()], 'a')
     const [t1, t2] = s.list()
-    s.transition(t2.id, 'skipped')
+    await s.transition(t2.id, 'skipped')
     clock = new Date('2026-01-04T00:00:00Z')
     expect(s.sweep()).toBe(1)
     expect(s.list().find((t) => t.id === t1.id)!.status).toBe('expired')
@@ -141,7 +147,7 @@ describe('TaskStore', () => {
     await s.push([reply(), reply()], 'a')
     const [a, b] = s.list()
     clock = new Date('2026-01-01T02:00:00Z')
-    s.transition(a.id, 'skipped')
+    await s.transition(a.id, 'skipped')
     expect(s.resultsSince('2026-01-01T01:00:00Z').map((r) => r.id)).toEqual([a.id])
     expect(s.resultsSince().map((r) => r.id).sort()).toEqual([a.id, b.id].sort())
   })
@@ -163,6 +169,63 @@ describe('TaskStore', () => {
     const s = await openStore()
     expect(s.list()).toEqual([])
     expect(fs.readdirSync(dir).some((n) => n.startsWith('tasks.json.corrupt-'))).toBe(true)
+  })
+
+  it('write failure: transition rolls back, reopen shows old state', async () => {
+    let fail = false
+    const w = async (f: string, d: unknown) => { if (fail) throw new Error('disk full'); return writeJsonAtomic(f, d) }
+    const s = await TaskStore.open(file, now, w)
+    open.push(s)
+    const [r] = await s.push([reply()], 'a') as any
+    fail = true
+    expect(await s.transition(r.id, 'opened')).toEqual({ ok: false, status: 'pending', error: 'write_failed' })
+    expect(await s.edit(r.id, 'zzz')).toEqual({ ok: false, status: 'pending', error: 'write_failed' })
+    expect(s.list()[0]).toMatchObject({ status: 'pending', body: 'hi', finalBody: null })
+    fail = false
+    const s2 = await TaskStore.open(file, now)
+    expect(s2.list()[0].status).toBe('pending')
+    expect((await s.transition(r.id, 'opened')).ok).toBe(true)
+  })
+
+  it('write failure: push reports Could not save task and rolls back', async () => {
+    let fail = true
+    const w = async (f: string, d: unknown) => { if (fail) throw new Error('nope'); return writeJsonAtomic(f, d) }
+    const s = await TaskStore.open(file, now, w)
+    open.push(s)
+    const res = await s.push([reply(), { bad: 1 }], 'a')
+    expect(res[0]).toEqual({ ok: false, reason: 'Could not save task' })
+    expect(res[1].ok).toBe(false)
+    expect(s.list()).toHaveLength(0)
+    fail = false
+    expect((await s.push([reply()], 'a'))[0].ok).toBe(true)
+  })
+
+  it('detects duplicate externalId after reopen', async () => {
+    const s = await openStore()
+    const [a] = await s.push([reply({ externalId: 'e9' })], 'a') as any
+    const s2 = await openStore()
+    const [b] = await s2.push([reply({ externalId: 'e9' })], 'a')
+    expect(b).toMatchObject({ ok: true, duplicate: true, id: a.id })
+  })
+
+  it('a throwing listener does not break later writes or other listeners', async () => {
+    const s = await openStore()
+    let n = 0
+    s.onChange(() => { throw new Error('boom') })
+    s.onChange(() => { n++ })
+    await s.push([reply()], 'a')
+    await s.push([reply()], 'a')
+    expect(n).toBe(2)
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).tasks).toHaveLength(2)
+  })
+
+  it('listeners do not fire on failed writes', async () => {
+    const w = async () => { throw new Error('x') }
+    const s = await TaskStore.open(file, now, w)
+    let n = 0
+    s.onChange(() => { n++ })
+    await s.push([reply()], 'a')
+    expect(n).toBe(0)
   })
 
   it('serializes concurrent writes', async () => {
