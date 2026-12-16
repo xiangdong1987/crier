@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AuthError, RejectedError } from '../../core/source'
+import { AuthError, NetworkError, RejectedError } from '../../core/source'
 import { createMarketingBoardSource } from './client'
 
 const settings = { apiBaseUrl: 'https://api.example.com', dashboardUrl: 'https://board.example.com', product: 'demo', pollMinutes: 5 }
@@ -79,5 +79,35 @@ describe('marketing board client', () => {
     ])
     expect(JSON.parse(f.mock.calls[1][1].body)).toEqual({ reason: 'nope' })
     expect(JSON.parse(f.mock.calls[2][1].body)).toEqual({ url: 'https://x.com/1' })
+  })
+
+  it('fetch rejection -> NetworkError with cause', async () => {
+    const boom = new TypeError('Failed to fetch')
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(boom))
+    const e = await createMarketingBoardSource(settings, token).listTasks().catch((x) => x)
+    expect(e).toBeInstanceOf(NetworkError)
+    expect(e.cause).toBe(boom)
+  })
+
+  it('5xx -> plain Error', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(500, { code: 500, data: null, message: 'boom' })))
+    const e = await createMarketingBoardSource(settings, token).listTasks().catch((x) => x)
+    expect(e).toBeInstanceOf(Error)
+    expect(e).not.toBeInstanceOf(AuthError)
+    expect(e).not.toBeInstanceOf(RejectedError)
+    expect(e).not.toBeInstanceOf(NetworkError)
+    expect(e.message).toBe('boom')
+  })
+
+  it.each([
+    ['non-JSON body', () => new Response('<html>', { status: 200 })],
+    ['empty body', () => new Response('', { status: 200 })],
+    ['data null', () => json(200, { code: 0, data: null, message: 'ok' })],
+    ['posts missing', () => json(200, { code: 0, data: { channels: [] }, message: 'ok' })],
+  ])('200 %s -> Unexpected response', async (_n, mk) => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => mk()))
+    await expect(createMarketingBoardSource(settings, token).listTasks()).rejects.toThrow(
+      'Unexpected response from task source',
+    )
   })
 })

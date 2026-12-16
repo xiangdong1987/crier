@@ -1,4 +1,4 @@
-import { AuthError, RejectedError, type TaskSource } from '../../core/source'
+import { AuthError, NetworkError, RejectedError, type TaskSource } from '../../core/source'
 import type { Settings } from '../../core/settings'
 import type { Task } from '../../core/task'
 import { mapPost, type BoardChannel, type BoardPost } from './map'
@@ -17,11 +17,16 @@ export function createMarketingBoardSource(settings: Settings, getToken: () => P
     if (!token) throw new AuthError('not signed in')
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
-    const res = await fetch(`${base}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    })
+    let res: Response
+    try {
+      res = await fetch(`${base}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+    } catch (e) {
+      throw new NetworkError('network request failed', { cause: e })
+    }
     let env: Partial<Envelope<T>> = {}
     try {
       env = (await res.json()) as Envelope<T>
@@ -38,10 +43,11 @@ export function createMarketingBoardSource(settings: Settings, getToken: () => P
 
   return {
     async listTasks(): Promise<Task[]> {
-      const data = await call<{ posts: BoardPost[]; channels: BoardChannel[] }>(
+      const data = await call<{ posts?: BoardPost[]; channels?: BoardChannel[] } | null | undefined>(
         'GET',
         `/board?product=${encodeURIComponent(settings.product)}`,
       )
+      if (!data || !Array.isArray(data.posts)) throw new Error('Unexpected response from task source')
       return data.posts
         .map((p) => mapPost(p, data.channels ?? [], settings.dashboardUrl))
         .filter((t): t is Task => t !== null)

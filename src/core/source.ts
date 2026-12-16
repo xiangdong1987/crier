@@ -2,6 +2,7 @@ import type { Task } from './task'
 
 export class AuthError extends Error {}
 export class RejectedError extends Error {}
+export class NetworkError extends Error {}
 
 export interface TaskSource {
   listTasks(): Promise<Task[]>
