@@ -117,7 +117,7 @@ Finished tasks are kept for 30 days and then cleaned up.
 ## Security model
 
 - Pairing: `pair` creates a one-time code (10 minutes). The extension redeems it from its own origin and receives a 32-byte random key. The daemon stores only a SHA-256 hash of the key. Pairing again replaces the previous extension; only one extension is paired at a time.
-- Extension connections (`/ext`): the WebSocket `Origin` must equal `chrome-extension://<paired extension id>`, and the first message must carry the key. Anything else is closed.
+- Extension connections (`/ext`): once paired, the WebSocket `Origin` must equal `chrome-extension://<paired extension id>` and the first message must carry the key; before pairing, a valid one-time code is required. Anything else is closed.
 - AI connections (`/agent`): require `Authorization: Bearer <local token>` and are refused if the request has an `Origin` header. The token lives in `~/.crier/daemon.json` with file mode 600. Browsers always send `Origin` on WebSocket connections and cannot set `Authorization`, so no web page can reach the daemon.
 - The daemon binds 127.0.0.1 only. Default port is 47621; if it is busy, the next 9 ports are tried, and the extension tries the same ones.
 
@@ -138,9 +138,9 @@ Set `CRIER_HOME` to use another directory. `CRIER_PORT` changes the base port an
 
 - macOS and Linux only.
 - Not published on npm or the Chrome Web Store yet; run it from a checkout.
-- Two different `crier-mcp` versions sharing one `~/.crier` will replace each other's daemon.
+- Two `crier-mcp` builds with different protocol versions sharing one `~/.crier` will replace each other's daemon.
 - Xiaohongshu post links cannot be detected automatically; you enter the link in the side panel.
-- V2EX and Hacker News: Crier copies the text and opens the submit page; you paste and send.
+- V2EX and Hacker News: Crier copies only the body and opens the submit page; type or paste the title yourself, then send.
 
 ## Development
 

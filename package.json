@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
+  "engines": { "node": ">=20" },
   "scripts": {
     "test": "pnpm -r test && vitest run && node scripts/e2e-smoke.mjs && node scripts/check-hygiene.mjs",
     "dev": "pnpm --filter crier-extension dev",

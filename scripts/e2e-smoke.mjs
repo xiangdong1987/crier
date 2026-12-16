@@ -131,6 +131,12 @@ async function main() {
     ext.ws.terminate()
     console.log('smoke: ok')
   } finally {
+    if (!daemon) {
+      // The stdio server may still be launching the daemon; give it a moment to write daemon.json.
+      for (let i = 0; i < 50 && !daemon; i++) {
+        try { daemon = JSON.parse(fs.readFileSync(path.join(home, 'daemon.json'), 'utf8')) } catch { await new Promise((r) => setTimeout(r, 100)) }
+      }
+    }
     if (daemon) {
       try { await agentCall(daemon.port, daemon.localToken, 'shutdown') } catch { /* already gone */ }
     }
