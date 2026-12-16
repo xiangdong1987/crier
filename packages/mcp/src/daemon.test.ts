@@ -244,6 +244,65 @@ describe('task flow', () => {
     expect((await call(a, 'nope')).error.message).toBeTruthy()
   })
 
+  it('results since compares as dates and rejects a bad since', async () => {
+    await start()
+    const a = await agent()
+    const [t] = (await call(a, 'push', { tasks: [TASK], agent: 'A' })).result
+    clock += 500
+    expect((await call(a, 'cancel', { id: t.id })).result.status).toBe('cancelled')
+    const iso = new Date(clock - 500).toISOString().replace('.000Z', 'Z')
+    expect((await call(a, 'results', { since: iso })).result.map((r: any) => r.id)).toEqual([t.id])
+    expect((await call(a, 'results', { since: '2026-12-16T07:00:00+08:00' })).result.map((r: any) => r.id)).toEqual([t.id])
+    expect((await call(a, 'results', { since: '2026-12-16T09:00:00+08:00' })).result).toEqual([])
+    expect((await call(a, 'results', { since: 'yesterday' })).error.message).toBe('since must be an ISO 8601 date-time')
+  })
+
+  it('snapshot leaves out terminal tasks older than 24 hours', async () => {
+    await start()
+    const key = await pairExt()
+    const { e } = await helloExt(key)
+    const a = await agent()
+    const [old, live] = (await call(a, 'push', { tasks: [TASK, { ...TASK, body: 'two' }], agent: 'A' })).result
+    await e.next('snapshot')
+    e.send({ type: 'skip', id: old.id })
+    await e.next('ack') // the snapshot for this change arrives before the ack
+    clock += 25 * 3_600_000
+    await call(a, 'push', { tasks: [{ ...TASK, body: 'three' }], agent: 'A' })
+    const snap = await e.next('snapshot')
+    const ids = snap.tasks.map((t: any) => t.id)
+    expect(ids).toContain(live.id)
+    expect(ids).not.toContain(old.id)
+    expect(ids).toHaveLength(2)
+  })
+
+  it('a repeated action acks with the current status; a conflicting one says the status', async () => {
+    await start()
+    const key = await pairExt()
+    const { e } = await helloExt(key)
+    const a = await agent()
+    const [t] = (await call(a, 'push', { tasks: [TASK], agent: 'A' })).result
+    e.send({ type: 'open', id: t.id })
+    expect(await e.next('ack')).toEqual({ type: 'ack', id: t.id, status: 'opened' })
+    e.send({ type: 'open', id: t.id })
+    expect(await e.next('ack')).toEqual({ type: 'ack', id: t.id, status: 'opened' })
+    e.send({ type: 'posted', id: t.id, url: 'https://x.com/me/status/9' })
+    expect(await e.next('ack')).toEqual({ type: 'ack', id: t.id, status: 'posted' })
+    e.send({ type: 'posted', id: t.id, url: 'https://x.com/me/status/9' })
+    expect(await e.next('ack')).toEqual({ type: 'ack', id: t.id, status: 'posted' })
+    e.send({ type: 'skip', id: t.id })
+    expect(await e.next('error')).toMatchObject({ code: 'bad_request', status: 'posted' })
+  })
+
+  it('edit with an empty required title is refused with the reason', async () => {
+    await start()
+    const key = await pairExt()
+    const { e } = await helloExt(key)
+    const a = await agent()
+    const [t] = (await call(a, 'push', { tasks: [{ channel: 'v2ex', kind: 'original', body: 'b', title: 't' }], agent: 'A' })).result
+    e.send({ type: 'edit', id: t.id, body: 'b', title: '' })
+    expect(await e.next('error')).toMatchObject({ code: 'bad_request', message: expect.stringMatching(/require title/) })
+  })
+
   it('sends ping within heartbeatMs', async () => {
     await start({ heartbeatMs: 50 })
     const key = await pairExt()

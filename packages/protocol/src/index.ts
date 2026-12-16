@@ -1,2 +1,2 @@
-export * from './task.ts'
-export * from './messages.ts'
+export * from './task'
+export * from './messages'

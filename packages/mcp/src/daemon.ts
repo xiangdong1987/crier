@@ -25,6 +25,7 @@ const AUTH_TIMEOUT_MS = 5000
 const MAX_UNAUTHED_EXT = 8
 const SWEEP_MS = 60_000
 const EXT_PREFIX = 'chrome-extension://'
+const SNAPSHOT_RECENT_MS = 24 * 3_600_000
 
 const AgentRequest = z.object({
   id: z.union([z.string(), z.number()]),
@@ -63,7 +64,6 @@ export async function startDaemon(opts: {
   const heartbeatMs = opts.heartbeatMs ?? 20_000
   const authTimeoutMs = opts.authTimeoutMs ?? AUTH_TIMEOUT_MS
   fs.mkdirSync(home, { recursive: true, mode: 0o700 })
-  fs.chmodSync(home, 0o700)
 
   const store = await TaskStore.open(path.join(home, 'tasks.json'), now)
   const pairing = await Pairing.open(path.join(home, 'pairing.json'), () => now().getTime())
@@ -76,26 +76,38 @@ export async function startDaemon(opts: {
   const send = (ws: WebSocket, m: DaemonToExt | object) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m))
   }
-  const snapshot = (): DaemonToExt => ({ type: 'snapshot', tasks: store.list() })
+  // Open tasks plus terminal ones from the last day: the panel only shows today's recent finishes.
+  const snapshot = (): DaemonToExt => {
+    const cutoff = now().getTime() - SNAPSHOT_RECENT_MS
+    return {
+      type: 'snapshot',
+      tasks: store.list().filter((t) => t.status === 'pending' || t.status === 'opened' || Date.parse(t.updatedAt) >= cutoff),
+    }
+  }
   const unsubscribe = store.onChange(() => { if (ext) send(ext, snapshot()) })
 
   // ---------- /ext ----------
   async function handleExtAction(ws: WebSocket, m: ExtToDaemon) {
     let r: Awaited<ReturnType<TaskStore['transition']>>
+    let target: TaskStatus | null = null
     switch (m.type) {
-      case 'open': r = await store.transition(m.id, 'opened'); break
-      case 'skip': r = await store.transition(m.id, 'skipped', { skipReason: m.reason ?? null }); break
-      case 'posted': r = await store.transition(m.id, 'posted', { postedUrl: m.url }); break
+      case 'open': r = await store.transition(m.id, (target = 'opened')); break
+      case 'skip': r = await store.transition(m.id, (target = 'skipped'), { skipReason: m.reason ?? null }); break
+      case 'posted': r = await store.transition(m.id, (target = 'posted'), { postedUrl: m.url }); break
       case 'edit': r = await store.edit(m.id, m.body, m.title); break
       default:
         send(ws, { type: 'error', code: 'bad_request', message: `unexpected ${m.type} after hello` })
         return
     }
     if (r.ok && r.status) { send(ws, { type: 'ack', id: m.id, status: r.status }); return }
+    // A repeated or late action that the task already reflects is a success, not a conflict.
+    if (!r.error && target !== null && r.status === target) { send(ws, { type: 'ack', id: m.id, status: target }); return }
     const message = r.error === 'write_failed'
       ? `could not save; task status is ${r.status}`
-      : r.status === null ? `unknown task ${m.id}` : `cannot ${m.type} task in status ${r.status}`
-    send(ws, { type: 'error', code: 'bad_request', message })
+      : r.status === null ? `unknown task ${m.id}` : r.reason ?? `cannot ${m.type} task in status ${r.status}`
+    send(ws, r.status === null
+      ? { type: 'error', code: 'bad_request', message }
+      : { type: 'error', code: 'bad_request', message, status: r.status })
   }
 
   function onExtConnection(ws: WebSocket, origin: string) {
@@ -170,6 +182,10 @@ export async function startDaemon(opts: {
           return
         }
         fail('bad_request', 'expected hello or pair')
+      } catch (e) {
+        // Nothing an unauthenticated peer sends may become an unhandled rejection.
+        process.stderr.write(`crier: extension handshake failed: ${(e as Error).message}\n`)
+        fail('bad_request', 'internal error')
       } finally {
         busy = false
       }
@@ -189,7 +205,13 @@ export async function startDaemon(opts: {
         return store.push(tasks, agent)
       }
       case 'list': return store.list(Statuses.parse(p.statuses) as TaskStatus[] | undefined)
-      case 'results': return store.resultsSince(z.string().optional().parse(p.since))
+      case 'results': {
+        const since = z.string().optional().parse(p.since)
+        if (since === undefined) return store.resultsSince()
+        const t = Date.parse(since)
+        if (Number.isNaN(t)) throw new Error('since must be an ISO 8601 date-time')
+        return store.resultsSince(t)
+      }
       case 'cancel': {
         const id = z.string().parse(p.id)
         const r = await store.transition(id, 'cancelled')

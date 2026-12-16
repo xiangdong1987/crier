@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canTransition, normalizeTaskInput, toResult, validateTaskInput, type TaskStatus } from './task.ts'
+import { canTransition, normalizeTaskInput, titleRequired, toResult, validateTaskInput, type TaskStatus } from './task.ts'
 
 const reject = (raw: unknown) => {
   const r = validateTaskInput(raw)
@@ -70,6 +70,20 @@ describe('normalizeTaskInput / toResult', () => {
   it('rejects overlong sourceSummary/reason', () => {
     reject({ channel: 'x', kind: 'original', body: 'b', reason: 'a'.repeat(2001) })
     reject({ channel: 'x', kind: 'original', body: 'b', sourceSummary: 'a'.repeat(2001) })
+  })
+  it('rejects an expiresAt in the past when now is given', () => {
+    const r = validateTaskInput({ channel: 'x', kind: 'original', body: 'b', expiresAt: '2026-12-15T23:59:59Z' }, now)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toMatch(/expiresAt/)
+    expect(validateTaskInput({ channel: 'x', kind: 'original', body: 'b', expiresAt: '2026-12-16T01:00:00+08:00' }, now).ok).toBe(false)
+    expect(validateTaskInput({ channel: 'x', kind: 'original', body: 'b', expiresAt: '2026-12-16T00:00:01Z' }, now).ok).toBe(true)
+  })
+  it('titleRequired matches the push rules', () => {
+    expect(titleRequired('reddit', 'original')).toBe(true)
+    expect(titleRequired('xiaohongshu', 'original')).toBe(true)
+    expect(titleRequired('v2ex', 'original')).toBe(true)
+    expect(titleRequired('x', 'original')).toBe(false)
+    expect(titleRequired('reddit', 'reply')).toBe(false)
   })
   it('keeps explicit expiresAt (normalized)', () => {
     const r = validateTaskInput({ channel: 'x', kind: 'original', body: 'b', expiresAt: '2027-01-01T00:00:00Z' })

@@ -17,7 +17,7 @@ describe('message schemas', () => {
     for (const m of [
       { type: 'paired', key: 'k' }, { type: 'welcome', protocolVersion: PROTOCOL_VERSION },
       { type: 'snapshot', tasks: [task] }, { type: 'ping' },
-      { type: 'error', code: 'bad_key', message: 'm' }, { type: 'ack', id: '1', status: 'opened' },
+      { type: 'error', code: 'bad_key', message: 'm' }, { type: 'error', code: 'bad_request', message: 'm', status: 'posted' }, { type: 'ack', id: '1', status: 'opened' },
     ]) expect(DaemonToExtSchema.safeParse(m).success).toBe(true)
   })
   it('rejects bad posted url and bad edit', () => {
@@ -25,6 +25,8 @@ describe('message schemas', () => {
     expect(ExtToDaemonSchema.safeParse({ type: 'edit', id: '1', body: '  ' }).success).toBe(false)
     expect(ExtToDaemonSchema.safeParse({ type: 'edit', id: '1', body: 'a'.repeat(10001) }).success).toBe(false)
     expect(ExtToDaemonSchema.safeParse({ type: 'edit', id: '1', body: 'b', title: 'a'.repeat(301) }).success).toBe(false)
+    expect(ExtToDaemonSchema.safeParse({ type: 'skip', id: '1', reason: 'a'.repeat(2000) }).success).toBe(true)
+    expect(ExtToDaemonSchema.safeParse({ type: 'skip', id: '1', reason: 'a'.repeat(2001) }).success).toBe(false)
   })
   it('rejects unknown type and bad shapes', () => {
     expect(ExtToDaemonSchema.safeParse({ type: 'nope' }).success).toBe(false)

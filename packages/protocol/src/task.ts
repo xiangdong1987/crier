@@ -89,22 +89,27 @@ export interface TaskResult {
   updatedAt: string
 }
 
-function businessRule(t: TaskInput): string | null {
+/** Whether a task of this channel and kind must carry a non-empty title. */
+export function titleRequired(channel: Channel, kind: 'reply' | 'original'): boolean {
+  return kind === 'original' && (channel === 'reddit' || channel === 'xiaohongshu' || channel === 'v2ex')
+}
+
+function businessRule(t: TaskInput, now?: Date): string | null {
   if (t.kind === 'reply' && !t.sourceUrl) return 'reply tasks require sourceUrl'
-  if (t.kind === 'original') {
-    if (t.channel === 'reddit' && (!t.title?.trim() || !t.community)) return 'reddit original tasks require title and community'
-    if ((t.channel === 'xiaohongshu' || t.channel === 'v2ex') && !t.title?.trim()) return `${t.channel} original tasks require title`
-  }
+  if (t.channel === 'reddit' && t.kind === 'original' && (!t.title?.trim() || !t.community)) return 'reddit original tasks require title and community'
+  if (titleRequired(t.channel, t.kind) && !t.title?.trim()) return `${t.channel} original tasks require title`
+  if (now && t.expiresAt && Date.parse(t.expiresAt) <= now.getTime()) return 'expiresAt must be in the future'
   return null
 }
 
-export function validateTaskInput(raw: unknown): { ok: true; task: TaskInput } | { ok: false; reason: string } {
+/** Validate one pushed task. Pass `now` to also reject an `expiresAt` that is already past. */
+export function validateTaskInput(raw: unknown, now?: Date): { ok: true; task: TaskInput } | { ok: false; reason: string } {
   const parsed = TaskInput.safeParse(raw)
   if (!parsed.success) {
     const i = parsed.error.issues[0]
     return { ok: false, reason: `${i.path.join('.') || 'task'}: ${i.message}` }
   }
-  const reason = businessRule(parsed.data)
+  const reason = businessRule(parsed.data, now)
   return reason ? { ok: false, reason } : { ok: true, task: parsed.data }
 }
 

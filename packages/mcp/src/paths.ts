@@ -4,9 +4,11 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 
 export function crierHome(): string {
-  const dir = process.env.CRIER_HOME ?? path.join(os.homedir(), '.crier')
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-  fs.chmodSync(dir, 0o700)
+  const fallback = path.join(os.homedir(), '.crier')
+  const dir = process.env.CRIER_HOME ?? fallback
+  const created = fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  // Tighten only a directory we own: one just created, or the default ~/.crier. Leave an existing CRIER_HOME alone.
+  if (created !== undefined || dir === fallback) fs.chmodSync(dir, 0o700)
   return dir
 }
 

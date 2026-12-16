@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import crypto from 'node:crypto'
 import {
-  StoredTaskSchema, validateTaskInput, normalizeTaskInput, canTransition, toResult,
+  StoredTaskSchema, validateTaskInput, normalizeTaskInput, canTransition, toResult, titleRequired,
   type StoredTask, type TaskResult, type TaskStatus,
 } from '@crier/protocol'
 import { writeJsonAtomic } from './paths.ts'
@@ -11,7 +11,7 @@ const RETENTION_MS = 30 * 24 * 3_600_000
 const TERMINAL: TaskStatus[] = ['posted', 'skipped', 'expired', 'cancelled']
 
 type Writer = (file: string, data: unknown) => Promise<void>
-type MutResult = { ok: boolean; status: TaskStatus | null; error?: 'write_failed' }
+type MutResult = { ok: boolean; status: TaskStatus | null; error?: 'write_failed'; reason?: string }
 type PushResult = { ok: true; id: string; duplicate: boolean } | { ok: false; reason: string }
 type Patch = Partial<Pick<StoredTask, 'postedUrl' | 'finalBody' | 'finalTitle' | 'skipReason'>>
 
@@ -100,7 +100,7 @@ export class TaskStore {
             results.push({ ok: false, reason: `Too many tasks in one call (max ${MAX_PUSH})` })
             return
           }
-          const v = validateTaskInput(raw)
+          const v = validateTaskInput(raw, this.now())
           if (!v.ok) { results.push({ ok: false, reason: v.reason }); return }
           const ext = v.task.externalId
           const dup = ext ? draft.find((t) => t.externalId === ext) : undefined
@@ -120,8 +120,9 @@ export class TaskStore {
     return this.committed.filter((t) => !statuses || statuses.includes(t.status))
   }
 
-  resultsSince(iso?: string): TaskResult[] {
-    return this.committed.filter((t) => !iso || t.updatedAt > iso).map(toResult)
+  /** Results of tasks updated strictly after `sinceMs` (epoch ms); all when omitted. */
+  resultsSince(sinceMs?: number): TaskResult[] {
+    return this.committed.filter((t) => sinceMs === undefined || Date.parse(t.updatedAt) > sinceMs).map(toResult)
   }
 
   transition(id: string, to: TaskStatus, patch: Patch = {}): Promise<MutResult> {
@@ -154,14 +155,15 @@ export class TaskStore {
         const t = draft.find((x) => x.id === id)
         if (!t) return { result: { ok: false, status: null }, changed: false }
         if (t.status !== 'pending' && t.status !== 'opened') return { result: { ok: false, status: t.status }, changed: false }
-        t.body = body
-        t.finalBody = body
-        if (title !== undefined && title !== null) {
-          t.title = title
-          t.finalTitle = title
+        if (typeof title === 'string' && !title.trim() && titleRequired(t.channel, t.kind)) {
+          return { result: { ok: false, status: t.status, reason: `${t.channel} original tasks require title` }, changed: false }
         }
-        t.updatedAt = this.now().toISOString()
-        return { result: { ok: true, status: t.status }, changed: true }
+        // finalBody / finalTitle record only what the human actually changed.
+        let changed = false
+        if (body !== t.body) { t.body = body; t.finalBody = body; changed = true }
+        if (typeof title === 'string' && title !== t.title) { t.title = title; t.finalTitle = title; changed = true }
+        if (changed) t.updatedAt = this.now().toISOString()
+        return { result: { ok: true, status: t.status }, changed }
       },
       (r) => ({ ok: false, status: r.status, error: 'write_failed' }),
     )

@@ -40,11 +40,21 @@ describe('paths', () => {
       expect(fs.statSync(p).mode & 0o777).toBe(0o700)
     } finally { delete process.env.CRIER_HOME }
   })
-  it('crierHome tightens an existing dir to 700', () => {
+  it('crierHome leaves an existing CRIER_HOME dir mode alone', () => {
     const p = path.join(dir, 'h2')
     fs.mkdirSync(p, { mode: 0o755 })
+    fs.chmodSync(p, 0o755)
     process.env.CRIER_HOME = p
-    try { crierHome(); expect(fs.statSync(p).mode & 0o777).toBe(0o700) } finally { delete process.env.CRIER_HOME }
+    try { crierHome(); expect(fs.statSync(p).mode & 0o777).toBe(0o755) } finally { delete process.env.CRIER_HOME }
+  })
+  it('crierHome tightens an existing default ~/.crier to 700', () => {
+    const fakeHome = path.join(dir, 'user')
+    const p = path.join(fakeHome, '.crier')
+    fs.mkdirSync(p, { recursive: true, mode: 0o755 })
+    fs.chmodSync(p, 0o755)
+    const oldHome = process.env.HOME
+    process.env.HOME = fakeHome
+    try { expect(crierHome()).toBe(p); expect(fs.statSync(p).mode & 0o777).toBe(0o700) } finally { process.env.HOME = oldHome }
   })
   it('writeJsonAtomic writes with mode and leaves no tmp files', async () => {
     const f = path.join(dir, 'a.json')
@@ -148,8 +158,48 @@ describe('TaskStore', () => {
     const [a, b] = s.list()
     clock = new Date('2026-01-01T02:00:00Z')
     await s.transition(a.id, 'skipped')
-    expect(s.resultsSince('2026-01-01T01:00:00Z').map((r) => r.id)).toEqual([a.id])
+    expect(s.resultsSince(Date.parse('2026-01-01T01:00:00Z')).map((r) => r.id)).toEqual([a.id])
     expect(s.resultsSince().map((r) => r.id).sort()).toEqual([a.id, b.id].sort())
+  })
+
+  it('resultsSince compares times, not strings', async () => {
+    const s = await openStore()
+    await s.push([reply()], 'a')
+    const [a] = s.list()
+    clock = new Date('2026-01-01T10:00:00.500Z')
+    await s.transition(a.id, 'skipped')
+    // Same second, no millis: lexically '...00Z' > '...00.500Z', but the time is earlier.
+    expect(s.resultsSince(Date.parse('2026-01-01T10:00:00Z')).map((r) => r.id)).toEqual([a.id])
+    // Offset form: 17:00+08:00 is 09:00Z, before the update.
+    expect(s.resultsSince(Date.parse('2026-01-01T17:00:00+08:00')).map((r) => r.id)).toEqual([a.id])
+    expect(s.resultsSince(Date.parse('2026-01-01T19:00:00+08:00'))).toEqual([])
+  })
+
+  it('edit sets finalBody/finalTitle only when the text changes', async () => {
+    const s = await openStore()
+    const [r] = await s.push([{ channel: 'reddit', kind: 'original', body: 'b', title: 't', community: 'c' }], 'a') as any
+    expect(await s.edit(r.id, 'b', 't')).toEqual({ ok: true, status: 'pending' })
+    expect(toResult(s.list()[0])).toMatchObject({ finalBody: null, finalTitle: null })
+    expect(await s.edit(r.id, 'b', 't2')).toEqual({ ok: true, status: 'pending' })
+    expect(toResult(s.list()[0])).toMatchObject({ finalBody: null, finalTitle: 't2' })
+    expect(await s.edit(r.id, 'b2')).toEqual({ ok: true, status: 'pending' })
+    expect(toResult(s.list()[0])).toMatchObject({ finalBody: 'b2', finalTitle: 't2' })
+  })
+
+  it('edit rejects an empty title when the task needs one', async () => {
+    const s = await openStore()
+    const [r] = await s.push([{ channel: 'xiaohongshu', kind: 'original', body: 'b', title: 't' }], 'a') as any
+    const res = await s.edit(r.id, 'b', '  ')
+    expect(res).toMatchObject({ ok: false, status: 'pending' })
+    expect(res.reason).toMatch(/require title/)
+    expect(s.list()[0].title).toBe('t')
+  })
+
+  it('push rejects an expiresAt already in the past', async () => {
+    const s = await openStore()
+    const res = await s.push([reply({ expiresAt: '2025-12-31T23:00:00Z' })], 'a')
+    expect(res[0]).toMatchObject({ ok: false, reason: expect.stringMatching(/expiresAt/) })
+    expect(s.list()).toHaveLength(0)
   })
 
   it('list filters by status; onChange fires after persist and can unsubscribe', async () => {
