@@ -261,6 +261,15 @@ describe('task flow', () => {
     expect(fs.existsSync(path.join(home, 'daemon.json'))).toBe(false)
     daemon = null
   })
+
+  it('closed resolves after an /agent shutdown', async () => {
+    const d = await start()
+    const a = await agent()
+    await call(a, 'shutdown')
+    await d.closed
+    expect(fs.existsSync(path.join(home, 'daemon.json'))).toBe(false)
+    daemon = null
+  })
 })
 
 // Reserved opcode 0x3, masked, zero length: a protocol error on the server side.

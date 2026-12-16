@@ -10,7 +10,13 @@ import { writeJsonAtomic } from './paths.ts'
 import { Pairing, EXTENSION_ID_RE } from './pairing.ts'
 import { TaskStore } from './store.ts'
 
-export interface DaemonHandle { port: number; localToken: string; close(): Promise<void> }
+export interface DaemonHandle {
+  port: number
+  localToken: string
+  close(): Promise<void>
+  /** Resolves once the daemon has shut down, whether via close() or an /agent shutdown. */
+  closed: Promise<void>
+}
 
 const HOST = '127.0.0.1'
 const PORT_TRIES = 10
@@ -172,6 +178,8 @@ export async function startDaemon(opts: {
 
   // ---------- /agent ----------
   let closing: Promise<void> | null = null
+  let markClosed!: () => void
+  const closed = new Promise<void>((r) => { markClosed = r })
 
   async function agentMethod(method: string, params: unknown): Promise<unknown> {
     const p = (params ?? {}) as Record<string, unknown>
@@ -298,9 +306,10 @@ export async function startDaemon(opts: {
           const cur = JSON.parse(await fs.promises.readFile(daemonFile, 'utf8'))
           if (cur?.pid === process.pid && cur?.localToken === localToken) await fs.promises.rm(daemonFile, { force: true })
         } catch { /* already gone */ }
-      })()
+      })().finally(markClosed)
       return closing
     },
+    closed,
   }
   return handle
 }
