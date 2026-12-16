@@ -87,6 +87,8 @@ export default defineBackground(() => {
     return true
   })
 
+  browser.tabs.onRemoved.addListener((tabId) => void bindings.unbindTab(tabId).catch(() => {}))
+
   browser.alarms.onAlarm.addListener((a) => {
     if (a.name === ALARM) void refresh().catch(() => {})
   })

@@ -76,6 +76,8 @@ export function createMessageHandler(d: HandlerDeps) {
       case 'task:open': {
         const task = await findTask(msg.taskId)
         if (!task) return { ok: false, error: 'Task not found' }
+        const target = adapterFor(task.channel).buildTarget(task)
+        if (!target) return { ok: false, error: 'No page to open for this task' }
         const source = await d.getSource()
         if (!source) return { ok: false, error: 'Not configured' }
         if (!msg.reopen) {
@@ -85,7 +87,7 @@ export function createMessageHandler(d: HandlerDeps) {
             return { ok: false, error: msgOf(e) }
           }
         }
-        const tabId = await d.openTab(adapterFor(task.channel).buildTarget(task))
+        const tabId = await d.openTab(target)
         if (tabId !== undefined) await d.bindings.bindTab(tabId, task.id, d.now())
         await d.refresh()
         return { ok: true }

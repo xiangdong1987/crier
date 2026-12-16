@@ -19,7 +19,7 @@ export const copyOnlyAdapter: PlatformAdapter = {
     }
   },
   buildTarget(task: Task) {
-    if (task.kind === 'reply') return task.sourceUrl ?? ''
+    if (task.kind === 'reply') return task.sourceUrl ?? ORIGINAL_TARGETS[task.channel] ?? ''
     return ORIGINAL_TARGETS[task.channel] ?? task.sourceUrl ?? ''
   },
   fill: async () => ({ filled: false, missingTitle: false }),

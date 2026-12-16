@@ -11,3 +11,7 @@ export function scanText(text) {
   })
   return hits
 }
+
+export function scanPath(path) {
+  return WORD_RE.test(path) ? 'forbidden word in path' : null
+}

@@ -45,6 +45,13 @@ describe('task:open', () => {
     expect(r).toEqual({ ok: false, error: 'expired' })
     expect(s.openTab).not.toHaveBeenCalled()
   })
+  it('a task with no page to open fails before markOpened', async () => {
+    const s = setup({}, [{ ...task('t1', 'other'), kind: 'reply' }])
+    const r = (await s.handle({ type: 'task:open', taskId: 't1', reopen: false })) as { ok: boolean }
+    expect(r.ok).toBe(false)
+    expect(s.src.markOpened).not.toHaveBeenCalled()
+    expect(s.openTab).not.toHaveBeenCalled()
+  })
   it('reopen skips markOpened', async () => {
     const s = setup()
     await s.handle({ type: 'task:open', taskId: 't1', reopen: true })

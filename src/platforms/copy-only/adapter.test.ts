@@ -18,6 +18,12 @@ describe('copy-only', () => {
     expect(c.buildTarget(task({ kind: 'reply', channel: 'hn', sourceUrl: 'https://news.ycombinator.com/item?id=1' })))
       .toBe('https://news.ycombinator.com/item?id=1')
   })
+  it('reply without a source opens the site new-post page; unknown channel gives no page', () => {
+    expect(c.buildTarget(task({ kind: 'reply' }))).toBe('https://www.v2ex.com/new')
+    expect(c.buildTarget(task({ kind: 'reply', channel: 'hn' }))).toBe('https://news.ycombinator.com/submit')
+    expect(c.buildTarget(task({ kind: 'reply', channel: 'other' }))).toBe('')
+    expect(c.buildTarget(task({ channel: 'other' }))).toBe('')
+  })
   it('matches only the pages the content script runs on', () => {
     expect(c.matches('https://www.v2ex.com/new')).toBe(true)
     expect(c.matches('https://news.ycombinator.com/item?id=1')).toBe(true)
