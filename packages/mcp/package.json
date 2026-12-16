@@ -1,0 +1,10 @@
+{
+  "name": "crier-mcp",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "scripts": { "test": "vitest run" },
+  "dependencies": { "@crier/protocol": "workspace:*" },
+  "devDependencies": { "@types/node": "^20.19.0", "typescript": "^5.9.3", "vitest": "^3.2.7" }
+}
