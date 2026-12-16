@@ -1,77 +1,157 @@
 # Crier
 
-Crier is a Chrome (MV3) side-panel extension for people who publish marketing posts by hand. It lists drafts from a backend you configure, and a "Go post" button opens the right compose page (X, Reddit, Xiaohongshu) and fills in the draft. You review and click send yourself. Crier then detects the published URL and reports it back to your backend.
+Crier lets your local AI draft marketing posts and hand them to you for posting. The AI pushes tasks through an MCP server; you review each one in a Chrome side panel, click "Go post", and send it yourself. Crier then reports the posted link and the final text back to the AI.
 
-## What it will never do
+## What it never does
 
 - It never clicks send, post or publish. A human always does that.
 - It only touches tabs that it opened itself.
 - It never stores your platform passwords. It does not read or handle platform logins at all.
+- The background daemon listens on 127.0.0.1 only. Nothing leaves your machine except what you post yourself.
 
-## Supported platforms
+## How it works
 
-| Platform | What Crier does |
-| --- | --- |
-| X | Fills the compose box; detects the published link automatically |
-| Reddit | Fills title and body; detects the published link automatically |
-| Xiaohongshu | Fills title and body; you paste the link back manually |
-| V2EX / Hacker News | Copies the text to the clipboard and opens the submit page |
+```
+ your AI client  <--stdio-->  crier-mcp  <--WebSocket-->  daemon  <--WebSocket-->  Chrome extension
+ (Claude Code,               (MCP server,   /agent        (127.0.0.1,    /ext        (side panel; you
+  Codex, Cursor)              5 tools)                     task outbox)               review and post)
+```
 
-## Install locally
+- `crier-mcp` is the MCP server your AI client launches. On start it finds the local daemon or starts one in the background.
+- The daemon is long-lived. It keeps the task outbox in `~/.crier` and talks to one paired extension.
+- The extension shows pending tasks, opens the right compose page, fills in the draft, and detects the posted link where it can.
+
+## Install
+
+Requirements: macOS or Linux, Node 20+, pnpm, Chrome.
 
 ```sh
 pnpm install
 pnpm build
 ```
 
-Then open `chrome://extensions`, enable **Developer mode**, click **Load unpacked** and select `.output/chrome-mv3`.
+Load the extension: open `chrome://extensions`, turn on Developer mode, choose "Load unpacked", and select `packages/extension/.output/chrome-mv3`. The extension ID is fixed (`hffkcogcdjkdefihffnankihckimdpil`) because the manifest carries a pinned key, so pairing survives reinstalls.
 
-## Settings
+## Pair the extension
 
-Open the extension options page and fill in:
+```sh
+node /path/to/crier/packages/mcp/dist/cli.js pair
+```
 
-- **API base URL**: your backend, e.g. `https://your-backend.example.com`. The bundled source talks to `<base>/api/marketing`.
-- **Dashboard URL**: where you log in to the backend's web dashboard (defaults to the API base URL).
-- **Product**: which product's drafts to list.
-- **Poll minutes**: how often the background worker checks for new drafts (1 to 60).
+The command prints a 6-digit code that is valid for 10 minutes and works once. Open the Crier side panel, choose Pair, and enter the code. Other commands: `unpair`, `status`, `daemon` (run the daemon in the foreground).
 
-Host permissions for your backend and dashboard are requested when you save, so the extension ships with no broad access by default.
+## Connect your AI
 
-Login token: after you grant access to the dashboard origin, Crier registers a small content script there. When you are logged in to the dashboard in a normal tab, the script reads the dashboard's stored login token and hands it to the extension, which then uses it as a Bearer token for API calls. Crier never asks for your password. If the token is rejected, the badge shows an auth error until you log in to the dashboard again.
+Replace `/path/to/crier` with the path to this repository.
 
-## Writing your own TaskSource
+Claude Code:
 
-Crier is backend-agnostic. A backend is an implementation of the `TaskSource` interface in [`packages/extension/src/core/source.ts`](packages/extension/src/core/source.ts). A complete example adapter lives in [`packages/extension/src/sources/marketing-board/`](packages/extension/src/sources/marketing-board/).
+```sh
+claude mcp add crier -- node /path/to/crier/packages/mcp/dist/cli.js
+```
 
-```ts
-interface TaskSource {
-  listTasks(): Promise<Task[]>
-  markOpened(id: string): Promise<void>
-  reject(id: string, reason?: string): Promise<void>
-  editText(id: string, body: string, title?: string | null): Promise<void>
-  reportLink(id: string, url: string): Promise<void>
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.crier]
+command = "node"
+args = ["/path/to/crier/packages/mcp/dist/cli.js"]
+```
+
+Cursor (`~/.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "crier": {
+      "command": "node",
+      "args": ["/path/to/crier/packages/mcp/dist/cli.js"]
+    }
+  }
 }
 ```
 
-- `listTasks`: return the drafts to show (see `Task` in `packages/extension/src/core/task.ts`).
-- `markOpened`: called when the user clicks "Go post".
-- `reject`: the user discards a draft, optionally with a reason.
-- `editText`: the user edited the text in the panel; persist the new body and optional title.
-- `reportLink`: the published URL was detected (or pasted); record it.
+## Tools
 
-Errors are signalled with three classes exported from the same file:
+| Tool | What it does |
+| --- | --- |
+| `crier_push_tasks` | Push 1 to 20 draft posts. Returns one result per task: `{ok:true,id,duplicate}` or `{ok:false,reason}` |
+| `crier_list_tasks` | List tasks, by default the unfinished ones (pending and opened) |
+| `crier_get_results` | Get results changed after an optional `since` time |
+| `crier_cancel_task` | Withdraw a task that is still pending or opened |
+| `crier_status` | Check whether the extension is paired and connected, and how many tasks are pending |
 
-- `AuthError`: credentials missing or rejected; the UI prompts for login.
-- `RejectedError`: the backend refused the request (for example the task is no longer valid).
-- `NetworkError`: the backend could not be reached; the call is retried later.
+### Task fields
+
+| Field | Required | Notes |
+| --- | --- | --- |
+| `channel` | always | `x`, `reddit`, `xiaohongshu`, `v2ex` or `hn` |
+| `kind` | always | `reply` or `original` |
+| `body` | always | Text to post, up to 10,000 characters |
+| `title` | Reddit, Xiaohongshu, V2EX originals | Up to 300 characters |
+| `community` | Reddit originals | Subreddit name; a leading `r/` is stripped |
+| `sourceUrl` | replies | http(s) URL of the post being replied to |
+| `sourceSummary` | no | Short summary shown to the human |
+| `reason` | no | Why this is worth posting, shown to the human |
+| `expiresAt` | no | ISO 8601 time; default 48 hours for replies, 7 days for originals |
+| `externalId` | no | Your own id; pushing it again returns the existing task |
+
+A task that fails these checks is rejected on its own with a reason; the rest of the batch still goes through.
+
+### Result fields
+
+`status`, `postedUrl`, `postedAt`, `finalBody` and `finalTitle` (the text actually posted, if the human edited it), `skipReason`, plus `id`, `externalId` and `updatedAt`.
+
+### Task lifecycle
+
+```
+pending --> opened --> posted
+   |           |
+   |           +--> skipped
+   +--> skipped
+pending | opened --> expired | cancelled
+```
+
+Finished tasks are kept for 30 days and then cleaned up.
+
+## Security model
+
+- Pairing: `pair` creates a one-time code (10 minutes). The extension redeems it from its own origin and receives a 32-byte random key. The daemon stores only a SHA-256 hash of the key. Pairing again replaces the previous extension; only one extension is paired at a time.
+- Extension connections (`/ext`): the WebSocket `Origin` must equal `chrome-extension://<paired extension id>`, and the first message must carry the key. Anything else is closed.
+- AI connections (`/agent`): require `Authorization: Bearer <local token>` and are refused if the request has an `Origin` header. The token lives in `~/.crier/daemon.json` with file mode 600. Browsers always send `Origin` on WebSocket connections and cannot set `Authorization`, so no web page can reach the daemon.
+- The daemon binds 127.0.0.1 only. Default port is 47621; if it is busy, the next 9 ports are tried, and the extension tries the same ones.
+
+## Data files
+
+Everything lives in `~/.crier` (directory mode 700):
+
+| File | Content |
+| --- | --- |
+| `daemon.json` | port, pid, protocol version, local token (mode 600) |
+| `pairing.json` | paired extension id and key hash (mode 600) |
+| `tasks.json` | the task outbox |
+| `daemon.log` | daemon log |
+
+Set `CRIER_HOME` to use another directory. `CRIER_PORT` changes the base port and is meant for tests and development only (1024 to 65525).
+
+## Limitations
+
+- macOS and Linux only.
+- Not published on npm or the Chrome Web Store yet; run it from a checkout.
+- Two different `crier-mcp` versions sharing one `~/.crier` will replace each other's daemon.
+- Xiaohongshu post links cannot be detected automatically; you enter the link in the side panel.
+- V2EX and Hacker News: Crier copies the text and opens the submit page; you paste and send.
 
 ## Development
 
 ```sh
-pnpm test   # vitest, then the repository hygiene check
-pnpm dev    # run WXT in dev mode with a reloading browser
+pnpm test        # package tests, end-to-end smoke test, hygiene check
+pnpm dev         # extension dev build with reload
+node scripts/e2e-smoke.mjs
 ```
+
+The smoke test starts a real `crier-mcp` and daemon in a temporary `CRIER_HOME`, plays the extension with a WebSocket client, and walks one task from push to posted result. It cleans up after itself.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT

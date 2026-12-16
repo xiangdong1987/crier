@@ -5,13 +5,15 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "test": "pnpm -r test && vitest run && node scripts/check-hygiene.mjs",
+    "test": "pnpm -r test && vitest run && node scripts/e2e-smoke.mjs && node scripts/check-hygiene.mjs",
     "dev": "pnpm --filter crier-extension dev",
     "build": "pnpm -r build",
     "zip": "pnpm --filter crier-extension zip",
     "check:hygiene": "node scripts/check-hygiene.mjs"
   },
   "devDependencies": {
-    "vitest": "^3.2.7"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "vitest": "^3.2.7",
+    "ws": "^8.23.3"
   }
 }
