@@ -5,7 +5,7 @@
   "type": "module",
   "license": "MIT",
   "exports": { ".": "./src/index.ts" },
-  "scripts": { "test": "vitest run" },
+  "scripts": { "test": "vitest run", "typecheck": "tsc --noEmit -p ." },
   "dependencies": { "zod": "^3.25.76" },
   "devDependencies": { "typescript": "^5.9.3", "vitest": "^3.2.7" }
 }

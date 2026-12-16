@@ -58,11 +58,10 @@ async function agentCall(port, token, method, params = {}) {
 const toolJson = (r) => { assert(!r.isError, `tool error: ${JSON.stringify(r.content)}`); return JSON.parse(r.content[0].text) }
 
 async function main() {
-  if (!fs.existsSync(cli)) {
-    console.log('smoke: building crier-mcp first')
-    const b = spawnSync('pnpm', ['--filter', 'crier-mcp', 'build'], { cwd: root, stdio: 'inherit' })
-    if (b.status !== 0) throw new Error('crier-mcp build failed')
-  }
+  // Always rebuild so the smoke test never runs a stale dist.
+  console.log('smoke: building crier-mcp')
+  const b = spawnSync('pnpm', ['--filter', 'crier-mcp', 'build'], { cwd: root, stdio: 'inherit' })
+  if (b.status !== 0) throw new Error('crier-mcp build failed')
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'crier-smoke-'))
   const port = 20000 + crypto.randomInt(0, 20000)
   const env = { ...process.env, CRIER_HOME: home, CRIER_PORT: String(port) }
