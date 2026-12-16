@@ -1,33 +1,28 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { browser } from 'wxt/browser'
-import type { Msg } from '../background/messages'
+import type { StoredTask } from '@crier/protocol'
 import { t } from '../i18n'
+import { send } from '../sidepanel/api'
+import SetupGuide from '../sidepanel/SetupGuide.vue'
 
 const state = ref('')
-const code = ref('')
-const message = ref('')
-const busy = ref(false)
+const agents = ref<string[]>([])
 
-const send = (msg: Msg): Promise<unknown> => browser.runtime.sendMessage(msg)
+const needsSetup = computed(() => state.value === 'unpaired' || state.value === 'bad_key')
+const dotClass = computed(() =>
+  state.value === 'connected' ? 'dot-connected' : state.value === 'bad_key' ? 'dot-bad' : 'dot-offline')
+const stateLine = computed(() => {
+  if (!state.value) return ''
+  if (state.value === 'connected' && agents.value.length) return t('connectedFrom', { agents: agents.value.join(', ') })
+  return t(`state.${state.value}`)
+})
 
 async function loadState() {
   const r = (await send({ type: 'conn:state' })) as { state?: string } | undefined
   state.value = r?.state ?? ''
-}
-
-async function pair() {
-  message.value = ''
-  busy.value = true
-  try {
-    const r = (await send({ type: 'conn:pair', code: code.value.trim() })) as { ok?: boolean; error?: string } | undefined
-    if (r?.ok) code.value = ''
-    else if (r?.error === 'bad_code' || r?.error === 'offline') message.value = t(`pair.${r.error}`)
-    else message.value = t('pair.failed', { msg: r?.error ?? '' })
-  } finally {
-    busy.value = false
-    await loadState()
-  }
+  const s = (await send({ type: 'tasks:get' })) as { tasks?: StoredTask[] } | undefined
+  agents.value = [...new Set((s?.tasks ?? []).map((x) => x.agent).filter(Boolean))]
 }
 
 async function unpair() {
@@ -36,7 +31,7 @@ async function unpair() {
 }
 
 const onChanged = (changes: Record<string, unknown>) => {
-  if ('connState' in changes) void loadState()
+  if ('connState' in changes || 'snapshot' in changes) void loadState()
 }
 
 onMounted(async () => {
@@ -47,24 +42,22 @@ onUnmounted(() => browser.storage.session.onChanged.removeListener(onChanged))
 </script>
 
 <template>
-  <div class="opts">
-    <h2>{{ t('settingsTitle') }}</h2>
-    <p data-testid="state">{{ state ? t(`state.${state}`) : '' }}</p>
-    <form v-if="state !== 'connected'" @submit.prevent="pair">
-      <label>{{ t('pairingCode') }}
-        <input v-model="code" data-testid="code" inputmode="numeric" maxlength="6" placeholder="123456" />
-      </label>
-      <p class="hint">{{ t('pairingHint') }}</p>
-      <button data-testid="pair" :disabled="busy || !/^\d{6}$/.test(code.trim())">{{ t('pair') }}</button>
-    </form>
-    <button v-if="state !== 'unpaired'" type="button" data-testid="unpair" @click="unpair">{{ t('unpair') }}</button>
-    <p v-if="message" class="err">{{ message }}</p>
+  <div class="page">
+    <header class="page-head">
+      <span class="brand">Crier</span>
+      <span class="muted">{{ t('settingsTitle') }}</span>
+    </header>
+
+    <section class="card status-card">
+      <div class="status-label muted small">{{ t('connectionTitle') }}</div>
+      <div class="status-row">
+        <span class="dot" data-testid="dot" :class="dotClass" />
+        <span class="status-text" data-testid="state">{{ stateLine }}</span>
+        <span class="spacer" />
+        <button v-if="state && !needsSetup" type="button" class="btn btn-secondary" data-testid="unpair" @click="unpair">{{ t('unpair') }}</button>
+      </div>
+    </section>
+
+    <SetupGuide v-if="needsSetup" :bad-key="state === 'bad_key'" @paired="loadState" />
   </div>
 </template>
-
-<style>
-.opts { max-width: 420px; margin: 24px auto; font: 14px system-ui, sans-serif; display: flex; flex-direction: column; gap: 10px; }
-.opts form, .opts label { display: flex; flex-direction: column; gap: 4px; }
-.hint { color: #666; margin: 0; }
-.err { color: #b91c1c; }
-</style>

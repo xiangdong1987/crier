@@ -47,6 +47,9 @@ interface Saved {
   port: number
 }
 
+/** Stored in place of the key after the daemon rejected it, so a restarted worker still reports `bad_key`. */
+const BAD_KEY_MARK = { badKey: true }
+
 interface Probe {
   sock: WebSocketLike
   reply: DaemonToExt
@@ -199,12 +202,18 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
     }
   }
 
+  async function badKeyMarked(): Promise<boolean> {
+    const v = (await d.storage.get(KEY))[KEY] as { badKey?: unknown } | undefined
+    return v?.badKey === true
+  }
+
   async function doConnect(gen: number): Promise<void> {
     stopReconnect()
     const saved = await load()
     if (gen !== generation) return
     if (!saved) {
-      setState('unpaired')
+      const bad = await badKeyMarked()
+      if (gen === generation) setState(bad ? 'bad_key' : 'unpaired')
       return
     }
     setState('connecting')
@@ -222,8 +231,8 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
       }
       r.sock.close()
       if (r.reply.type === 'error' && r.reply.code === 'bad_key') {
-        await d.storage.remove(KEY)
-        setState('unpaired')
+        await d.storage.set({ [KEY]: BAD_KEY_MARK })
+        setState('bad_key')
         return
       }
     }
@@ -259,11 +268,11 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
         return { ok: true }
       }
       if (r.reply.type === 'error') {
-        if (st !== 'connected' && !saved) setState('unpaired')
+        if (st !== 'connected' && st !== 'bad_key' && !saved) setState('unpaired')
         return { ok: false, error: r.reply.code === 'bad_code' ? 'bad_code' : r.reply.message }
       }
     }
-    if (!saved) setState('unpaired')
+    if (!saved && st !== 'bad_key') setState('unpaired')
     return { ok: false, error: 'offline' }
   }
 

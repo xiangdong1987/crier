@@ -7,7 +7,7 @@ const send = vi.fn()
 const watchers = new Set<() => void>()
 vi.mock('./api', () => ({
   send: (m: unknown) => send(m),
-  openUrl: vi.fn(),
+  openSettings: vi.fn(),
   watchSnapshot: (cb: () => void) => {
     watchers.add(cb)
     return () => watchers.delete(cb)
@@ -16,10 +16,13 @@ vi.mock('./api', () => ({
 
 import App from './App.vue'
 
+const now = Date.now()
+const iso = (offsetMs: number) => new Date(now + offsetMs).toISOString()
+
 const task = (over: Partial<StoredTask> = {}): StoredTask => mkTask({
-  id: 't1', kind: 'reply', channel: 'x', body: 'draft body',
+  id: 't1', kind: 'reply', channel: 'x', body: 'draft body', agent: 'Claude Code',
   sourceUrl: 'https://x.com/a/status/1', sourceSummary: 'original post', status: 'pending',
-  expiresAt: new Date(Date.now() + 31 * 3600_000).toISOString(), ...over,
+  expiresAt: iso(31 * 3600_000 + 60_000), updatedAt: iso(0), ...over,
 })
 
 function reply(tasks: StoredTask[], extra: Record<string, unknown> = {}) {
@@ -34,6 +37,7 @@ async function mountApp() {
 }
 
 const setLang = (l: string) => Object.defineProperty(navigator, 'language', { value: l, configurable: true })
+const clipboard = () => navigator.clipboard.writeText as ReturnType<typeof vi.fn>
 
 enableAutoUnmount(afterEach)
 
@@ -62,27 +66,111 @@ describe('side panel', () => {
     expect(watchers.size).toBe(0)
   })
 
-  it('splits tasks into pending and awaiting groups', async () => {
-    reply([task({ id: 'a' }), task({ id: 'b' }), task({ id: 'c', status: 'opened', updatedAt: new Date(Date.now() - 12 * 60_000).toISOString() })])
+  it('header shows the connection dot and "Pending N · Posted today M"', async () => {
+    reply([
+      task({ id: 'a' }), task({ id: 'b' }),
+      task({ id: 'p', status: 'posted', postedAt: iso(0), postedUrl: 'https://x.com/me/status/9' }),
+    ])
     const w = await mountApp()
-    expect(w.findAll('[data-testid=pending] [data-testid=card]')).toHaveLength(2)
+    expect(w.get('[data-testid=dot]').classes()).toContain('dot-connected')
+    expect(w.get('[data-testid=stats]').text()).toBe('Pending 2 · Posted today 1')
+  })
+
+  it('renders pending, in-progress and recent sections by status; recent is collapsed by default', async () => {
+    reply([
+      task({ id: 'a' }),
+      task({ id: 'c', status: 'opened', updatedAt: iso(-12 * 60_000) }),
+      task({ id: 'p', status: 'posted', postedAt: iso(0), postedUrl: 'https://x.com/me/status/9', body: 'posted text' }),
+      task({ id: 's', status: 'skipped', body: 'skipped text' }),
+    ])
+    const w = await mountApp()
+    expect(w.findAll('[data-testid=pending] [data-testid=card]')).toHaveLength(1)
     expect(w.findAll('[data-testid=awaiting] [data-testid=card]')).toHaveLength(1)
-    expect(w.text()).toContain('Pending 2')
-    expect(w.text()).toContain('Awaiting link 1')
-    expect(w.text()).toContain('Opened 12 min ago')
+    expect(w.get('[data-testid=awaiting]').text()).toContain('Opened 12 min ago')
+    expect(w.findAll('[data-testid=recent-item]')).toHaveLength(0)
+    expect(w.get('[data-testid=recent-toggle]').text()).toContain('2')
+    await w.get('[data-testid=recent-toggle]').trigger('click')
+    const items = w.findAll('[data-testid=recent-item]')
+    expect(items).toHaveLength(2)
+    expect(items[0].get('a').attributes('href')).toBe('https://x.com/me/status/9')
+    expect(items[1].find('a').exists()).toBe(false)
+  })
+
+  it('cards show the source AI, remaining time, reason, Reddit community, title and reply summary', async () => {
+    reply([
+      task({ id: 'r', reason: 'Thread asks for a tool like ours' }),
+      task({
+        id: 'o', kind: 'original', channel: 'reddit', title: 'Show r/webdev: a side panel', community: 'webdev',
+        sourceUrl: null, sourceSummary: null, agent: 'Codex', expiresAt: iso(7 * 24 * 3600_000),
+      }),
+    ])
+    const w = await mountApp()
+    const [x, reddit] = w.findAll('[data-testid=card]')
+    expect(x.text()).toContain('X · Reply')
+    expect(x.text()).toContain('From Claude Code')
+    expect(x.text()).toContain('31 h left')
+    expect(x.text()).toContain('original post')
+    expect(x.get('[data-testid=reason]').text()).toBe("AI's reasoning: Thread asks for a tool like ours")
+    expect(reddit.text()).toContain('Reddit · Original')
+    expect(reddit.text()).toContain('r/webdev')
+    expect(reddit.get('[data-testid=title]').text()).toBe('Show r/webdev: a side panel')
+    expect(reddit.text()).toContain('From Codex')
+    expect(reddit.find('[data-testid=reason]').exists()).toBe(false)
+  })
+
+  it('the body is clamped to three lines until clicked', async () => {
+    reply([task()])
+    const w = await mountApp()
+    const body = w.get('[data-testid=body]')
+    expect(body.classes()).toContain('clamped')
+    await body.trigger('click')
+    expect(body.classes()).not.toContain('clamped')
   })
 
   it('says the daemon is not running when offline, still listing the last tasks', async () => {
     reply([task()], { state: 'offline' })
     const w = await mountApp()
+    expect(w.get('[data-testid=dot]').classes()).toContain('dot-offline')
     expect(w.get('[data-testid=offline]').text()).toContain('crier-mcp')
     expect(w.findAll('[data-testid=pending] [data-testid=card]')).toHaveLength(1)
   })
 
-  it('guides to settings when not paired', async () => {
+  it('not paired: shows the setup guide; copy buttons write the pair command and the chosen AI client config', async () => {
     reply([], { state: 'unpaired' })
     const w = await mountApp()
-    expect(w.text()).toContain('not paired')
+    expect(w.find('[data-testid=setup]').exists()).toBe(true)
+    expect(w.find('[data-testid=pending]').exists()).toBe(false)
+    await w.get('[data-testid=copy-pair]').trigger('click')
+    expect(clipboard()).toHaveBeenLastCalledWith('node /path/to/crier/packages/mcp/dist/cli.js pair')
+    await w.get('[data-testid=copy-config]').trigger('click')
+    expect(clipboard()).toHaveBeenLastCalledWith('claude mcp add crier -- node /path/to/crier/packages/mcp/dist/cli.js')
+    await w.get('[data-testid=tab-codex]').trigger('click')
+    await w.get('[data-testid=copy-config]').trigger('click')
+    expect(clipboard()).toHaveBeenLastCalledWith('[mcp_servers.crier]\ncommand = "node"\nargs = ["/path/to/crier/packages/mcp/dist/cli.js"]')
+    await w.get('[data-testid=tab-cursor]').trigger('click')
+    await w.get('[data-testid=copy-config]').trigger('click')
+    expect(JSON.parse(clipboard().mock.lastCall![0])).toEqual({
+      mcpServers: { crier: { command: 'node', args: ['/path/to/crier/packages/mcp/dist/cli.js'] } },
+    })
+    expect(w.text()).toContain('npx crier-mcp')
+  })
+
+  it('pairs from the side panel with a 6-digit code', async () => {
+    reply([], { state: 'unpaired' })
+    const w = await mountApp()
+    expect(w.get('[data-testid=pair]').attributes('disabled')).toBeDefined()
+    await w.get('[data-testid=code]').setValue(' 123456 ')
+    await w.get('[data-testid=pair-form]').trigger('submit')
+    await flushPromises()
+    expect(send).toHaveBeenCalledWith({ type: 'conn:pair', code: '123456' })
+  })
+
+  it('a rejected pairing shows a red dot and asks to pair again', async () => {
+    reply([], { state: 'bad_key' })
+    const w = await mountApp()
+    expect(w.get('[data-testid=dot]').classes()).toContain('dot-bad')
+    expect(w.get('[data-testid=bad-key]').text()).toContain('no longer valid')
+    expect(w.find('[data-testid=code]').exists()).toBe(true)
   })
 
   it('edit sends task:edit; title input only for original posts', async () => {
@@ -99,26 +187,26 @@ describe('side panel', () => {
     expect(send).toHaveBeenCalledWith({ type: 'task:edit', taskId: 'o', body: 'New body', title: 'New T' })
   })
 
-  it('Open copies the body synchronously then sends task:open', async () => {
+  it('Go copies the body synchronously then sends task:open', async () => {
     reply([task()])
     const w = await mountApp()
     await w.get('[data-testid=go]').trigger('click')
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('draft body')
+    expect(clipboard()).toHaveBeenCalledWith('draft body')
     expect(send).toHaveBeenCalledWith({ type: 'task:open', taskId: 't1', reopen: false })
   })
 
   it('Open again sends reopen:true and still works if the clipboard fails', async () => {
-    ;(navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('denied'))
-    reply([task({ status: 'opened', updatedAt: new Date().toISOString() })])
+    clipboard().mockRejectedValue(new Error('denied'))
+    reply([task({ status: 'opened' })])
     const w = await mountApp()
     await w.get('[data-testid=reopen]').trigger('click')
     await flushPromises()
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('draft body')
+    expect(clipboard()).toHaveBeenCalledWith('draft body')
     expect(send).toHaveBeenCalledWith({ type: 'task:open', taskId: 't1', reopen: true })
   })
 
   it('manual link: rejects non-http(s), sends valid ones', async () => {
-    reply([task({ status: 'opened', updatedAt: new Date().toISOString() })])
+    reply([task({ status: 'opened' })])
     const w = await mountApp()
     await w.get('[data-testid=manual]').trigger('click')
     await w.get('[data-testid=link-input]').setValue('javascript:alert(1)')
@@ -130,20 +218,29 @@ describe('side panel', () => {
     expect(send).toHaveBeenCalledWith({ type: 'task:link', taskId: 't1', url: 'https://x.com/me/status/9' })
   })
 
-  it('reject sends task:reject with the reason', async () => {
-    reply([task()])
+  it('skip sends task:reject with the optional reason, from pending and from in-progress cards', async () => {
+    reply([task(), task({ id: 't2', status: 'opened' })])
     const w = await mountApp()
-    await w.get('[data-testid=reject]').trigger('click')
-    await w.get('[data-testid=reason-input]').setValue('off topic')
-    await w.get('[data-testid=reject-confirm]').trigger('click')
+    const pending = w.get('[data-testid=pending] [data-testid=card]')
+    await pending.get('[data-testid=reject]').trigger('click')
+    await pending.get('[data-testid=reason-input]').setValue('off topic')
+    await pending.get('[data-testid=reject-confirm]').trigger('click')
     expect(send).toHaveBeenCalledWith({ type: 'task:reject', taskId: 't1', reason: 'off topic' })
+    const opened = w.get('[data-testid=awaiting] [data-testid=card]')
+    await opened.get('[data-testid=reject]').trigger('click')
+    await opened.get('[data-testid=reject-confirm]').trigger('click')
+    expect(send).toHaveBeenCalledWith({ type: 'task:reject', taskId: 't2', reason: undefined })
   })
 
   it('shows Chinese copy when the browser language is zh', async () => {
     setLang('zh-CN')
-    reply([task()])
+    reply([task({ reason: '帖子在找工具' })])
     const w = await mountApp()
-    expect(w.text()).toContain('待发 1')
+    expect(w.get('[data-testid=stats]').text()).toBe('待发 1 · 今天已发 0')
     expect(w.get('[data-testid=go]').text()).toBe('去发')
+    expect(w.text()).toContain('X · 回复')
+    expect(w.text()).toContain('来自 Claude Code')
+    expect(w.text()).toContain('还剩 31 小时')
+    expect(w.get('[data-testid=reason]').text()).toBe('AI 的理由：帖子在找工具')
   })
 })

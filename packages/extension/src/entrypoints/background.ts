@@ -65,7 +65,7 @@ export default defineBackground(() => {
     void storeLatest()
   })
   conn.onState((state) => {
-    if (state === 'unpaired') {
+    if (state === 'unpaired' || state === 'bad_key') {
       latest = []
       void storeLatest()
     }

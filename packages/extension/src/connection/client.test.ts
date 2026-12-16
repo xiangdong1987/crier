@@ -159,14 +159,35 @@ describe('daemon connection', () => {
     expect(s.states).toEqual(['connected'])
   })
 
-  it('bad_key clears the key and goes unpaired', async () => {
+  it('bad_key clears the key and reports bad_key, also after a restart, until paired again or unpaired', async () => {
     const area = memoryArea()
     await area.set({ daemon: { key: 'stale', port: PORTS[0] } })
     const s = setup(area)
     await s.conn.connect()
-    expect(s.conn.state()).toBe('unpaired')
-    expect((await area.get('daemon')).daemon).toBeUndefined()
+    expect(s.conn.state()).toBe('bad_key')
+    expect(JSON.stringify((await area.get('daemon')).daemon ?? {})).not.toContain('stale')
     expect(s.t.has(RECONNECT_MS)).toBe(false)
+    // A restarted worker still knows the pairing went bad.
+    const s2 = setup(area)
+    await s2.conn.connect()
+    expect(s2.conn.state()).toBe('bad_key')
+    // A wrong code keeps the bad_key state; a good one connects.
+    expect(await s2.conn.pair('000000')).toEqual({ ok: false, error: 'bad_code' })
+    expect(s2.conn.state()).toBe('bad_key')
+    expect(await s2.conn.pair('123456')).toEqual({ ok: true })
+    expect(s2.conn.state()).toBe('connected')
+  })
+
+  it('unpair after bad_key goes back to unpaired', async () => {
+    const area = memoryArea()
+    await area.set({ daemon: { key: 'stale', port: PORTS[0] } })
+    const s = setup(area)
+    await s.conn.connect()
+    await s.conn.unpair()
+    expect(s.conn.state()).toBe('unpaired')
+    const s2 = setup(area)
+    await s2.conn.connect()
+    expect(s2.conn.state()).toBe('unpaired')
   })
 
   it('no daemon -> offline, retries after 30 s; a dropped connection also retries after 30 s', async () => {
