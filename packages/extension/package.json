@@ -12,6 +12,9 @@
     "test": "vitest run",
     "postinstall": "wxt prepare"
   },
+  "dependencies": {
+    "@crier/protocol": "workspace:*"
+  },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.1.1",
     "@vue/test-utils": "^2.6.0",
