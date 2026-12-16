@@ -1,0 +1,259 @@
+import fs from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import WebSocket from 'ws'
+import { PROTOCOL_VERSION } from '@crier/protocol'
+import { startDaemon, type DaemonHandle } from './daemon.ts'
+
+const EXT = 'a'.repeat(32)
+const ORIGIN = `chrome-extension://${EXT}`
+const TASK = { channel: 'x', kind: 'reply', body: 'hello there', sourceUrl: 'https://x.com/a/status/1' }
+
+let home: string
+let clock: number
+let daemon: DaemonHandle | null
+const sockets: WebSocket[] = []
+
+const basePort = () => 20000 + Math.floor(Math.random() * 30000)
+
+beforeEach(() => {
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'crier-daemon-'))
+  clock = Date.UTC(2026, 11, 16)
+  daemon = null
+})
+afterEach(async () => {
+  for (const s of sockets.splice(0)) s.terminate()
+  await daemon?.close()
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
+async function start(extra: { basePort?: number; heartbeatMs?: number } = {}) {
+  daemon = await startDaemon({ home, basePort: extra.basePort ?? basePort(), now: () => new Date(clock), heartbeatMs: extra.heartbeatMs ?? 60_000 })
+  return daemon
+}
+
+interface Client { ws: WebSocket; next(type?: string): Promise<any>; closed: Promise<number>; send(m: unknown): void }
+
+function client(p: string, headers: Record<string, string> = {}): Promise<Client> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${daemon!.port}${p}`, { headers })
+    sockets.push(ws)
+    const queue: any[] = []
+    const waiters: ((m: any) => void)[] = []
+    ws.on('message', (d) => {
+      const m = JSON.parse(String(d))
+      const w = waiters.shift()
+      if (w) w(m); else queue.push(m)
+    })
+    const closed = new Promise<number>((r) => ws.on('close', (code) => r(code)))
+    ws.on('error', reject)
+    ws.on('unexpected-response', (_req, res) => reject(new Error(`rejected ${res.statusCode}`)))
+    ws.on('open', () => resolve({
+      ws, closed,
+      send: (m) => ws.send(JSON.stringify(m)),
+      async next(type) {
+        for (;;) {
+          const m = queue.length ? queue.shift() : await new Promise((r, j) => {
+            waiters.push(r)
+            ws.once('close', () => j(new Error('closed before message')))
+          })
+          if (!type || m.type === type) return m
+        }
+      },
+    }))
+  })
+}
+
+const agent = () => client('/agent', { Authorization: `Bearer ${daemon!.localToken}` })
+const ext = () => client('/ext', { Origin: ORIGIN })
+
+let rid = 0
+async function call(c: Client, method: string, params: unknown = {}) {
+  const id = ++rid
+  c.send({ id, method, params })
+  for (;;) {
+    const m = await c.next()
+    if (m.id === id) return m
+  }
+}
+
+async function pairExt(): Promise<string> {
+  const a = await agent()
+  const { result } = await call(a, 'pairCode')
+  const e = await ext()
+  e.send({ type: 'pair', code: result.code, extensionId: EXT })
+  const m = await e.next()
+  expect(m.type).toBe('paired')
+  await e.closed
+  return m.key
+}
+
+async function helloExt(key: string) {
+  const e = await ext()
+  e.send({ type: 'hello', key })
+  expect(await e.next()).toEqual({ type: 'welcome', protocolVersion: PROTOCOL_VERSION })
+  const snap = await e.next()
+  expect(snap.type).toBe('snapshot')
+  return { e, snap }
+}
+
+describe('daemon auth', () => {
+  it('rejects /ext from web origins and without origin', async () => {
+    await start()
+    await expect(client('/ext', { Origin: 'https://evil.example' })).rejects.toThrow(/rejected 403/)
+    await expect(client('/ext')).rejects.toThrow(/rejected 403/)
+    await expect(client('/nope', { Origin: ORIGIN })).rejects.toThrow(/rejected 404/)
+  })
+
+  it('rejects /agent without token, with wrong token, or with an Origin', async () => {
+    await start()
+    await expect(client('/agent')).rejects.toThrow(/rejected 401/)
+    await expect(client('/agent', { Authorization: 'Bearer nope' })).rejects.toThrow(/rejected 401/)
+    await expect(client('/agent', { Authorization: `Bearer ${daemon!.localToken}`, Origin: 'https://evil.example' })).rejects.toThrow(/rejected 403/)
+    const a = await agent()
+    expect((await call(a, 'status')).result).toEqual({ extensionConnected: false, paired: false, pending: 0, protocolVersion: PROTOCOL_VERSION })
+  })
+
+  it('writes daemon.json mode 600 and skips a busy port', async () => {
+    const base = basePort()
+    const blocker = net.createServer()
+    await new Promise<void>((r) => blocker.listen(base, '127.0.0.1', () => r()))
+    try {
+      const d = await start({ basePort: base })
+      expect(d.port).toBe(base + 1)
+      const file = path.join(home, 'daemon.json')
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+      expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ port: base + 1, pid: process.pid, protocolVersion: PROTOCOL_VERSION, localToken: d.localToken })
+    } finally {
+      await new Promise((r) => blocker.close(r))
+    }
+  })
+})
+
+describe('pairing over /ext', () => {
+  it('pairs, then hello yields welcome + snapshot; reused code is bad_code', async () => {
+    await start()
+    const a = await agent()
+    const { result } = await call(a, 'pairCode')
+    expect(result.code).toMatch(/^\d{6}$/)
+    let e = await ext()
+    e.send({ type: 'pair', code: result.code, extensionId: EXT })
+    const paired = await e.next()
+    expect(paired.type).toBe('paired')
+    await e.closed
+    const { snap } = await helloExt(paired.key)
+    expect(snap.tasks).toEqual([])
+    e = await ext()
+    e.send({ type: 'pair', code: result.code, extensionId: EXT })
+    expect(await e.next()).toMatchObject({ type: 'error', code: 'bad_code' })
+    await e.closed
+    expect((await call(a, 'status')).result).toMatchObject({ paired: true, extensionConnected: true })
+  })
+
+  it('expired code is bad_code', async () => {
+    await start()
+    const a = await agent()
+    const { result } = await call(a, 'pairCode')
+    clock += 11 * 60_000
+    const e = await ext()
+    e.send({ type: 'pair', code: result.code, extensionId: EXT })
+    expect(await e.next()).toMatchObject({ type: 'error', code: 'bad_code' })
+  })
+
+  it('pair extensionId must match the Origin', async () => {
+    await start()
+    const a = await agent()
+    const { result } = await call(a, 'pairCode')
+    const e = await client('/ext', { Origin: `chrome-extension://${'b'.repeat(32)}` })
+    e.send({ type: 'pair', code: result.code, extensionId: EXT })
+    expect(await e.next()).toMatchObject({ type: 'error', code: 'bad_request' })
+    expect((await call(a, 'status')).result.paired).toBe(false)
+  })
+
+  it('wrong key hello is bad_key and closes; other origin is refused once paired', async () => {
+    await start()
+    await pairExt()
+    const e = await ext()
+    e.send({ type: 'hello', key: '0'.repeat(64) })
+    expect(await e.next()).toMatchObject({ type: 'error', code: 'bad_key' })
+    await e.closed
+    await expect(client('/ext', { Origin: `chrome-extension://${'b'.repeat(32)}` })).rejects.toThrow(/rejected 403/)
+  })
+
+  it('a new authenticated extension replaces the old one; unpair disconnects', async () => {
+    await start()
+    const key = await pairExt()
+    const first = await helloExt(key)
+    const second = await helloExt(key)
+    await first.e.closed
+    const a = await agent()
+    expect((await call(a, 'unpair')).result).toBeTruthy()
+    await second.e.closed
+    expect((await call(a, 'status')).result).toMatchObject({ paired: false, extensionConnected: false })
+  })
+})
+
+describe('task flow', () => {
+  it('push reaches the extension; open/posted ack; results carry the link', async () => {
+    await start()
+    const key = await pairExt()
+    const { e } = await helloExt(key)
+    const a = await agent()
+    const pushed = await call(a, 'push', { tasks: [TASK], agent: 'Test Agent' })
+    const id = pushed.result[0].id
+    const snap = await e.next('snapshot')
+    expect(snap.tasks.map((t: any) => t.id)).toEqual([id])
+    expect((await call(a, 'status')).result.pending).toBe(1)
+
+    e.send({ type: 'open', id })
+    expect(await e.next('ack')).toEqual({ type: 'ack', id, status: 'opened' })
+    e.send({ type: 'posted', id: 'missing', url: 'https://x.com/me/status/2' })
+    expect(await e.next('error')).toMatchObject({ code: 'bad_request' })
+    e.send({ type: 'posted', id, url: 'https://x.com/me/status/2' })
+    expect(await e.next('ack')).toEqual({ type: 'ack', id, status: 'posted' })
+    e.send({ type: 'open', id })
+    expect((await e.next('error')).message).toContain('posted')
+
+    const res = await call(a, 'results', {})
+    expect(res.result).toEqual([expect.objectContaining({ id, status: 'posted', postedUrl: 'https://x.com/me/status/2' })])
+  })
+
+  it('malformed messages get bad_request without closing; edit/skip/cancel work', async () => {
+    await start()
+    const key = await pairExt()
+    const { e } = await helloExt(key)
+    e.ws.send('not json')
+    expect(await e.next('error')).toMatchObject({ code: 'bad_request' })
+    e.send({ type: 'open' })
+    expect(await e.next('error')).toMatchObject({ code: 'bad_request' })
+    const a = await agent()
+    const [t1, t2] = (await call(a, 'push', { tasks: [TASK, { ...TASK, body: 'second' }], agent: 'A' })).result
+    e.send({ type: 'edit', id: t1.id, body: 'changed' })
+    expect(await e.next('ack')).toEqual({ type: 'ack', id: t1.id, status: 'pending' })
+    e.send({ type: 'skip', id: t1.id, reason: 'meh' })
+    expect(await e.next('ack')).toEqual({ type: 'ack', id: t1.id, status: 'skipped' })
+    expect((await call(a, 'cancel', { id: t2.id })).result).toMatchObject({ ok: true, status: 'cancelled' })
+    expect((await call(a, 'list', { statuses: ['skipped'] })).result).toEqual([expect.objectContaining({ id: t1.id, finalBody: 'changed', skipReason: 'meh' })])
+    expect((await call(a, 'nope')).error.message).toBeTruthy()
+  })
+
+  it('sends ping within heartbeatMs', async () => {
+    await start({ heartbeatMs: 50 })
+    const key = await pairExt()
+    const { e } = await helloExt(key)
+    expect(await e.next('ping')).toEqual({ type: 'ping' })
+  })
+
+  it('shutdown closes the server and removes daemon.json', async () => {
+    const d = await start()
+    const a = await agent()
+    const r = await call(a, 'shutdown')
+    expect(r.result).toBeTruthy()
+    await a.closed
+    await d.close()
+    expect(fs.existsSync(path.join(home, 'daemon.json'))).toBe(false)
+    daemon = null
+  })
+})

@@ -1,0 +1,264 @@
+import fs from 'node:fs'
+import http from 'node:http'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import type { Duplex } from 'node:stream'
+import { WebSocketServer, WebSocket, type RawData } from 'ws'
+import { ExtToDaemonSchema, PROTOCOL_VERSION, TASK_STATUSES, type DaemonToExt, type ExtToDaemon, type TaskStatus } from '@crier/protocol'
+import { z } from 'zod'
+import { writeJsonAtomic } from './paths.ts'
+import { Pairing, EXTENSION_ID_RE } from './pairing.ts'
+import { TaskStore } from './store.ts'
+
+export interface DaemonHandle { port: number; localToken: string; close(): Promise<void> }
+
+const HOST = '127.0.0.1'
+const PORT_TRIES = 10
+const MAX_PAYLOAD = 256 * 1024
+const AUTH_TIMEOUT_MS = 5000
+const SWEEP_MS = 60_000
+const EXT_PREFIX = 'chrome-extension://'
+
+const AgentRequest = z.object({
+  id: z.union([z.string(), z.number()]),
+  method: z.string(),
+  params: z.unknown().optional(),
+})
+const Statuses = z.array(z.enum(TASK_STATUSES)).optional()
+
+function reject(socket: Duplex, status: number, text: string) {
+  socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+  socket.destroy()
+}
+
+const sha = (s: string) => crypto.createHash('sha256').update(s).digest()
+const tokenMatches = (given: string, expected: string) => crypto.timingSafeEqual(sha(given), sha(expected))
+
+function listen(server: http.Server, port: number): Promise<boolean> {
+  return new Promise((resolve, rejectP) => {
+    const onError = (e: NodeJS.ErrnoException) => {
+      server.off('listening', onListening)
+      if (e.code === 'EADDRINUSE') resolve(false); else rejectP(e)
+    }
+    const onListening = () => { server.off('error', onError); resolve(true) }
+    server.once('error', onError)
+    server.once('listening', onListening)
+    server.listen(port, HOST)
+  })
+}
+
+export async function startDaemon(opts: { home: string; basePort?: number; now?: () => Date; heartbeatMs?: number }): Promise<DaemonHandle> {
+  const { home } = opts
+  const basePort = opts.basePort ?? 47621
+  const now = opts.now ?? (() => new Date())
+  const heartbeatMs = opts.heartbeatMs ?? 20_000
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 })
+  fs.chmodSync(home, 0o700)
+
+  const store = await TaskStore.open(path.join(home, 'tasks.json'), now)
+  const pairing = await Pairing.open(path.join(home, 'pairing.json'), () => now().getTime())
+  const localToken = crypto.randomBytes(32).toString('hex')
+  const daemonFile = path.join(home, 'daemon.json')
+
+  let ext: WebSocket | null = null
+  const sockets = new Set<WebSocket>()
+  const send = (ws: WebSocket, m: DaemonToExt | object) => {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m))
+  }
+  const snapshot = (): DaemonToExt => ({ type: 'snapshot', tasks: store.list() })
+  const unsubscribe = store.onChange(() => { if (ext) send(ext, snapshot()) })
+
+  // ---------- /ext ----------
+  async function handleExtAction(ws: WebSocket, m: ExtToDaemon) {
+    let r: Awaited<ReturnType<TaskStore['transition']>>
+    switch (m.type) {
+      case 'open': r = await store.transition(m.id, 'opened'); break
+      case 'skip': r = await store.transition(m.id, 'skipped', { skipReason: m.reason ?? null }); break
+      case 'posted': r = await store.transition(m.id, 'posted', { postedUrl: m.url }); break
+      case 'edit': r = await store.edit(m.id, m.body, m.title); break
+      default:
+        send(ws, { type: 'error', code: 'bad_request', message: `unexpected ${m.type} after hello` })
+        return
+    }
+    if (r.ok && r.status) { send(ws, { type: 'ack', id: m.id, status: r.status }); return }
+    const message = r.error === 'write_failed'
+      ? `could not save; task status is ${r.status}`
+      : r.status === null ? `unknown task ${m.id}` : `cannot ${m.type} task in status ${r.status}`
+    send(ws, { type: 'error', code: 'bad_request', message })
+  }
+
+  function onExtConnection(ws: WebSocket, origin: string) {
+    let authed = false
+    let busy = false
+    let heartbeat: NodeJS.Timeout | null = null
+    const authTimer = setTimeout(() => { if (!authed) ws.close(4001, 'auth timeout') }, AUTH_TIMEOUT_MS)
+    const fail = (code: 'bad_key' | 'bad_code' | 'bad_request', message: string) => {
+      send(ws, { type: 'error', code, message })
+      ws.close(4003, code)
+    }
+
+    ws.on('close', () => {
+      clearTimeout(authTimer)
+      if (heartbeat) clearInterval(heartbeat)
+      if (ext === ws) ext = null
+    })
+
+    ws.on('message', async (data: RawData, isBinary: boolean) => {
+      let parsed: ExtToDaemon
+      try {
+        const res = ExtToDaemonSchema.safeParse(isBinary ? undefined : JSON.parse(String(data)))
+        if (!res.success) throw new Error(res.error.issues[0]?.message ?? 'invalid message')
+        parsed = res.data
+      } catch (e) {
+        if (authed) send(ws, { type: 'error', code: 'bad_request', message: `malformed message: ${(e as Error).message}` })
+        else fail('bad_request', 'malformed message')
+        return
+      }
+
+      if (authed) { await handleExtAction(ws, parsed); return }
+      if (busy) return
+      busy = true
+      try {
+        if (parsed.type === 'pair') {
+          const host = origin.slice(EXT_PREFIX.length)
+          if (parsed.extensionId !== host || !EXTENSION_ID_RE.test(host)) { fail('bad_request', 'extensionId does not match origin'); return }
+          const key = await pairing.redeem(parsed.code, parsed.extensionId)
+          if (!key) { fail('bad_code', 'pairing code is wrong or expired'); return }
+          if (ext) ext.close(4002, 'repaired')
+          send(ws, { type: 'paired', key })
+          ws.close(1000, 'paired')
+          return
+        }
+        if (parsed.type === 'hello') {
+          if (!pairing.verify(parsed.key, origin)) { fail('bad_key', 'key rejected'); return }
+          authed = true
+          clearTimeout(authTimer)
+          if (ext && ext !== ws) ext.close(4000, 'replaced')
+          ext = ws
+          send(ws, { type: 'welcome', protocolVersion: PROTOCOL_VERSION })
+          send(ws, snapshot())
+          heartbeat = setInterval(() => send(ws, { type: 'ping' }), heartbeatMs)
+          return
+        }
+        fail('bad_request', 'expected hello or pair')
+      } finally {
+        busy = false
+      }
+    })
+  }
+
+  // ---------- /agent ----------
+  let closing: Promise<void> | null = null
+
+  async function agentMethod(method: string, params: unknown): Promise<unknown> {
+    const p = (params ?? {}) as Record<string, unknown>
+    switch (method) {
+      case 'push': {
+        const { tasks, agent } = z.object({ tasks: z.array(z.unknown()), agent: z.string().min(1).max(100) }).parse(p)
+        return store.push(tasks, agent)
+      }
+      case 'list': return store.list(Statuses.parse(p.statuses) as TaskStatus[] | undefined)
+      case 'results': return store.resultsSince(z.string().optional().parse(p.since))
+      case 'cancel': return store.transition(z.string().parse(p.id), 'cancelled')
+      case 'status': return {
+        extensionConnected: ext !== null,
+        paired: pairing.paired,
+        pending: store.list(['pending']).length,
+        protocolVersion: PROTOCOL_VERSION,
+      }
+      case 'pairCode': {
+        const code = pairing.issueCode()
+        return { code, expiresAt: new Date(pairing.codeExpiresAt!).toISOString() }
+      }
+      case 'unpair': {
+        await pairing.clear()
+        ext?.close(4004, 'unpaired')
+        return { ok: true }
+      }
+      case 'shutdown': return { ok: true }
+      default: throw new Error(`unknown method ${method}`)
+    }
+  }
+
+  function onAgentConnection(ws: WebSocket) {
+    ws.on('message', async (data: RawData) => {
+      let req: z.infer<typeof AgentRequest>
+      try {
+        req = AgentRequest.parse(JSON.parse(String(data)))
+      } catch {
+        send(ws, { id: null, error: { message: 'malformed request' } })
+        return
+      }
+      try {
+        const result = await agentMethod(req.method, req.params)
+        send(ws, { id: req.id, result })
+        if (req.method === 'shutdown') void handle.close()
+      } catch (e) {
+        const message = e instanceof z.ZodError ? `invalid params: ${e.issues[0]?.message}` : (e as Error).message
+        send(ws, { id: req.id, error: { message } })
+      }
+    })
+  }
+
+  // ---------- server ----------
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD })
+  const server = http.createServer((_req, res) => { res.writeHead(404).end() })
+
+  server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => socket.destroy())
+    let pathname: string
+    try { pathname = new URL(req.url ?? '/', 'http://localhost').pathname } catch { return reject(socket, 400, 'Bad Request') }
+    const origin = req.headers.origin
+    if (pathname === '/agent') {
+      if (origin !== undefined) return reject(socket, 403, 'Forbidden')
+      const auth = req.headers.authorization ?? ''
+      const m = /^Bearer (\S+)$/.exec(auth)
+      if (!m || !tokenMatches(m[1], localToken)) return reject(socket, 401, 'Unauthorized')
+      wss.handleUpgrade(req, socket, head, (ws) => { sockets.add(ws); ws.on('close', () => sockets.delete(ws)); onAgentConnection(ws) })
+      return
+    }
+    if (pathname === '/ext') {
+      if (!origin || !origin.startsWith(EXT_PREFIX)) return reject(socket, 403, 'Forbidden')
+      if (pairing.paired && origin !== `${EXT_PREFIX}${pairing.extensionId}`) return reject(socket, 403, 'Forbidden')
+      wss.handleUpgrade(req, socket, head, (ws) => { sockets.add(ws); ws.on('close', () => sockets.delete(ws)); onExtConnection(ws, origin) })
+      return
+    }
+    reject(socket, 404, 'Not Found')
+  })
+
+  let port = -1
+  for (let i = 0; i < PORT_TRIES; i++) {
+    if (await listen(server, basePort + i)) { port = basePort + i; break }
+  }
+  if (port < 0) {
+    unsubscribe()
+    throw new Error(`no free port in ${basePort}..${basePort + PORT_TRIES - 1}`)
+  }
+
+  await writeJsonAtomic(daemonFile, { port, pid: process.pid, protocolVersion: PROTOCOL_VERSION, localToken }, 0o600)
+  const sweeper = setInterval(() => { void store.sweep() }, SWEEP_MS)
+  sweeper.unref()
+
+  const handle: DaemonHandle = {
+    port,
+    localToken,
+    close() {
+      closing ??= (async () => {
+        clearInterval(sweeper)
+        unsubscribe()
+        for (const ws of sockets) ws.close(1001, 'shutting down')
+        await new Promise<void>((r) => setTimeout(r, 20))
+        for (const ws of sockets) ws.terminate()
+        await new Promise<void>((r) => wss.close(() => r()))
+        await new Promise<void>((r) => server.close(() => r()))
+        await store.flush()
+        try {
+          const cur = JSON.parse(await fs.promises.readFile(daemonFile, 'utf8'))
+          if (cur?.pid === process.pid && cur?.localToken === localToken) await fs.promises.rm(daemonFile, { force: true })
+        } catch { /* already gone */ }
+      })()
+      return closing
+    },
+  }
+  return handle
+}
