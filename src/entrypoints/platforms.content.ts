@@ -1,0 +1,30 @@
+import { browser } from 'wxt/browser'
+import { runOnPage } from '../content/runner'
+import { showToast } from '../content/toast'
+
+export default defineContentScript({
+  matches: [
+    'https://x.com/*',
+    'https://twitter.com/*',
+    'https://www.reddit.com/*',
+    'https://creator.xiaohongshu.com/*',
+    'https://www.v2ex.com/*',
+    'https://news.ycombinator.com/*',
+  ],
+  runAt: 'document_idle',
+  allFrames: false,
+  main() {
+    void runOnPage({
+      claim: () => browser.runtime.sendMessage({ type: 'tab:claim' }),
+      report: async (url) => {
+        const r = await browser.runtime.sendMessage({ type: 'tab:published', url })
+        return !!(r && r.ok)
+      },
+      copy: (text) => navigator.clipboard.writeText(text),
+      toast: (m) => showToast(m),
+      doc: document,
+      now: () => Date.now(),
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    })
+  },
+})

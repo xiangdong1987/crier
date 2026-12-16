@@ -8,6 +8,7 @@ const ORIGINAL_TARGETS: Record<string, string> = {
 
 /** Channels without automation: open the page; the page script offers copy. */
 export const copyOnlyAdapter: PlatformAdapter = {
+  copyOnly: true,
   matches: () => false,
   buildTarget(task: Task) {
     if (task.kind === 'reply') return task.sourceUrl ?? ''

@@ -6,6 +6,8 @@ export interface FillResult {
 }
 
 export interface PlatformAdapter {
+  /** No automation for this channel: the runner copies the text immediately. */
+  readonly copyOnly?: boolean
   matches(url: string): boolean
   buildTarget(task: Task): string
   fill(task: Task, doc: Document): Promise<FillResult>
