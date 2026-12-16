@@ -6,7 +6,9 @@
   "license": "MIT",
   "scripts": {
     "test": "pnpm -r test && vitest run && node scripts/check-hygiene.mjs",
+    "dev": "pnpm --filter crier-extension dev",
     "build": "pnpm -r build",
+    "zip": "pnpm --filter crier-extension zip",
     "check:hygiene": "node scripts/check-hygiene.mjs"
   },
   "devDependencies": {

@@ -41,7 +41,7 @@ Login token: after you grant access to the dashboard origin, Crier registers a s
 
 ## Writing your own TaskSource
 
-Crier is backend-agnostic. A backend is an implementation of the `TaskSource` interface in [`src/core/source.ts`](src/core/source.ts). A complete example adapter lives in [`src/sources/marketing-board/`](src/sources/marketing-board/).
+Crier is backend-agnostic. A backend is an implementation of the `TaskSource` interface in [`packages/extension/src/core/source.ts`](packages/extension/src/core/source.ts). A complete example adapter lives in [`packages/extension/src/sources/marketing-board/`](packages/extension/src/sources/marketing-board/).
 
 ```ts
 interface TaskSource {
@@ -53,7 +53,7 @@ interface TaskSource {
 }
 ```
 
-- `listTasks`: return the drafts to show (see `Task` in `src/core/task.ts`).
+- `listTasks`: return the drafts to show (see `Task` in `packages/extension/src/core/task.ts`).
 - `markOpened`: called when the user clicks "Go post".
 - `reject`: the user discards a draft, optionally with a reason.
 - `editText`: the user edited the text in the panel; persist the new body and optional title.
