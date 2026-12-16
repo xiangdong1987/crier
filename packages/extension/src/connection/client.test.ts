@@ -22,6 +22,7 @@ class FakeDaemon {
   received: unknown[] = []
   /** When false, action messages get no reply (to test timeouts). */
   replies = true
+  protocolVersion = PROTOCOL_VERSION
 
   get live() { return this.sockets.filter((s) => s.readyState === 1) }
 }
@@ -59,7 +60,7 @@ class FakeWS implements WebSocketLike {
     switch (m.type) {
       case 'hello':
         if (m.key !== daemon.key) { this.push({ type: 'error', code: 'bad_key', message: 'key rejected' }); this.serverClose(); return }
-        this.push({ type: 'welcome', protocolVersion: PROTOCOL_VERSION })
+        this.push({ type: 'welcome', protocolVersion: daemon.protocolVersion })
         this.push({ type: 'snapshot', tasks: daemon.tasks })
         return
       case 'pair':
@@ -188,6 +189,25 @@ describe('daemon connection', () => {
     const s2 = setup(area)
     await s2.conn.connect()
     expect(s2.conn.state()).toBe('unpaired')
+  })
+
+  it('a daemon speaking another protocol version is treated as offline with a version_mismatch error', async () => {
+    const area = memoryArea()
+    await area.set({ daemon: { key: daemon.key, port: PORTS[0] } })
+    daemon.protocolVersion = PROTOCOL_VERSION + 1
+    const s = setup(area)
+    await s.conn.connect()
+    await flush()
+    expect(s.conn.state()).toBe('offline')
+    expect(s.conn.lastError()).toBe('version_mismatch')
+    expect(s.snapshots).toEqual([])
+    expect(daemon.live).toHaveLength(0)
+    expect(s.t.has(RECONNECT_MS)).toBe(true)
+    daemon.protocolVersion = PROTOCOL_VERSION
+    s.t.fire(RECONNECT_MS)
+    await flush()
+    expect(s.conn.state()).toBe('connected')
+    expect(s.conn.lastError()).toBeNull()
   })
 
   it('no daemon -> offline, retries after 30 s; a dropped connection also retries after 30 s', async () => {

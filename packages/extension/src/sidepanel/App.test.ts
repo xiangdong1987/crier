@@ -135,6 +135,12 @@ describe('side panel', () => {
     expect(w.findAll('[data-testid=pending] [data-testid=card]')).toHaveLength(1)
   })
 
+  it('explains a crier-mcp version mismatch instead of "not running"', async () => {
+    reply([task()], { state: 'offline', lastError: 'version_mismatch' })
+    const w = await mountApp()
+    expect(w.get('[data-testid=offline]').text()).toContain('version mismatch')
+  })
+
   it('not paired: shows the setup guide; copy buttons write the pair command and the chosen AI client config', async () => {
     reply([], { state: 'unpaired' })
     const w = await mountApp()
@@ -192,17 +198,17 @@ describe('side panel', () => {
     const w = await mountApp()
     await w.get('[data-testid=go]').trigger('click')
     expect(clipboard()).toHaveBeenCalledWith('draft body')
-    expect(send).toHaveBeenCalledWith({ type: 'task:open', taskId: 't1', reopen: false })
+    expect(send).toHaveBeenCalledWith({ type: 'task:open', taskId: 't1' })
   })
 
-  it('Open again sends reopen:true and still works if the clipboard fails', async () => {
+  it('Open again sends task:open and still works if the clipboard fails', async () => {
     clipboard().mockRejectedValue(new Error('denied'))
     reply([task({ status: 'opened' })])
     const w = await mountApp()
     await w.get('[data-testid=reopen]').trigger('click')
     await flushPromises()
     expect(clipboard()).toHaveBeenCalledWith('draft body')
-    expect(send).toHaveBeenCalledWith({ type: 'task:open', taskId: 't1', reopen: true })
+    expect(send).toHaveBeenCalledWith({ type: 'task:open', taskId: 't1' })
   })
 
   it('manual link: rejects non-http(s), sends valid ones', async () => {

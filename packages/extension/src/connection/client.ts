@@ -1,4 +1,4 @@
-import { DaemonToExtSchema, type DaemonToExt, type ExtToDaemon, type StoredTask, type TaskStatus } from '@crier/protocol'
+import { DaemonToExtSchema, PROTOCOL_VERSION, type DaemonToExt, type ExtToDaemon, type StoredTask, type TaskStatus } from '@crier/protocol'
 import type { StorageArea } from '../background/storage'
 
 export const PORTS = Array.from({ length: 10 }, (_, i) => 47621 + i)
@@ -8,6 +8,8 @@ const SEND_TIMEOUT_MS = 15_000
 const KEY = 'daemon'
 
 export type ConnState = 'unpaired' | 'connecting' | 'connected' | 'offline' | 'bad_key'
+/** Why the connection is offline although a daemon answered. */
+export type ConnError = 'version_mismatch'
 export type SendResult = { ok: true; status: TaskStatus } | { ok: false; error: string }
 /** Errors produced locally (not by the daemon); the request may be retried. */
 export const TRANSIENT_ERRORS = new Set(['offline', 'timeout', 'disconnected'])
@@ -33,6 +35,8 @@ export interface ConnectionDeps {
 
 export interface DaemonConnection {
   state(): ConnState
+  /** Set while offline because the daemon speaks another protocol version; null otherwise. */
+  lastError(): ConnError | null
   /** Connect with the saved key if not connected yet. Resolves when the attempt settles. */
   connect(): Promise<void>
   pair(code: string): Promise<{ ok: boolean; error?: string }>
@@ -68,6 +72,7 @@ function parse(data: unknown): DaemonToExt | null {
 
 export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
   let st: ConnState = 'connecting'
+  let lastError: ConnError | null = null
   let ws: WebSocketLike | null = null
   let generation = 0
   let connecting: Promise<void> | null = null
@@ -224,7 +229,17 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
         return
       }
       if (!r) continue
+      if (r.reply.type === 'welcome' && r.reply.protocolVersion !== PROTOCOL_VERSION) {
+        // A crier-mcp built from another version: do not trust its messages; retry later (after a rebuild).
+        r.sock.onopen = r.sock.onclose = r.sock.onerror = r.sock.onmessage = null
+        r.sock.close()
+        lastError = 'version_mismatch'
+        setState('offline')
+        scheduleReconnect()
+        return
+      }
       if (r.reply.type === 'welcome') {
+        lastError = null
         adopt(r)
         if (port !== saved.port) await d.storage.set({ [KEY]: { ...saved, port } })
         return
@@ -281,6 +296,7 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
     stopReconnect()
     closeCurrent()
     await d.storage.remove(KEY)
+    lastError = null
     setState('unpaired')
   }
 
@@ -325,6 +341,7 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
 
   return {
     state: () => st,
+    lastError: () => lastError,
     connect,
     pair,
     unpair,

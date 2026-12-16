@@ -3,12 +3,12 @@ import { RejectedError, type TaskSource } from '../core/source'
 import type { StoredTask } from '@crier/protocol'
 import type { DaemonConnection } from '../connection/client'
 import type { Binding, Bindings } from './bindings'
-import type { Snapshot } from './poller'
+import type { Snapshot } from './snapshot'
 
 export type Msg =
   | { type: 'tasks:get' }
   | { type: 'tasks:refresh' }
-  | { type: 'task:open'; taskId: string; reopen: boolean }
+  | { type: 'task:open'; taskId: string }
   | { type: 'task:reject'; taskId: string; reason?: string }
   | { type: 'task:edit'; taskId: string; body: string; title?: string | null }
   | { type: 'task:link'; taskId: string; url: string }
@@ -27,7 +27,7 @@ export interface Sender {
 
 export interface HandlerDeps {
   source: TaskSource
-  conn: Pick<DaemonConnection, 'state' | 'connect' | 'pair' | 'unpair'>
+  conn: Pick<DaemonConnection, 'state' | 'lastError' | 'connect' | 'pair' | 'unpair'>
   getSnapshot(): Promise<Snapshot>
   /** Make sure the daemon connection is up and the latest snapshot is stored. */
   refresh(): Promise<void>
@@ -41,7 +41,7 @@ export interface HandlerDeps {
 type Result = { ok: true } | { ok: false; error: string }
 
 const EXTENSION_PAGE_ONLY = new Set<Msg['type']>([
-  'task:open', 'task:reject', 'task:edit', 'task:link', 'conn:pair', 'conn:unpair',
+  'tasks:get', 'tasks:refresh', 'task:open', 'task:reject', 'task:edit', 'task:link', 'conn:pair', 'conn:unpair',
 ])
 
 const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -93,7 +93,7 @@ export function createMessageHandler(d: HandlerDeps) {
     switch (msg.type) {
       case 'tasks:get': {
         const s = await d.getSnapshot()
-        return { tasks: s.tasks, state: d.conn.state() }
+        return { tasks: s.tasks, state: d.conn.state(), lastError: d.conn.lastError() }
       }
       case 'tasks:refresh':
         await d.refresh()
@@ -103,7 +103,8 @@ export function createMessageHandler(d: HandlerDeps) {
         if (!task) return { ok: false, error: 'Task not found' }
         const target = adapterFor(task.channel).buildTarget(task)
         if (!target) return { ok: false, error: 'No page to open for this task' }
-        if (!msg.reopen) {
+        // The task's own status decides: a pending task must be marked opened first, an opened one is just reopened.
+        if (task.status !== 'opened') {
           try {
             await d.source.markOpened(task.id)
           } catch (e) {

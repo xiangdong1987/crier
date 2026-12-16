@@ -3,7 +3,7 @@ import { createBindings } from '../background/bindings'
 import { createNotificationClickHandler, createWindowTracker, enableActionClickOpens, type SidePanelApi } from '../background/panel'
 import { createSerialRunner } from '../background/serial'
 import { createMessageHandler, type Msg } from '../background/messages'
-import { applySnapshot, type SnapshotStore, type Snapshot } from '../background/poller'
+import { applySnapshot, type SnapshotStore, type Snapshot } from '../background/snapshot'
 import { createDaemonConnection, type ConnectionDeps } from '../connection/client'
 import { createDaemonSource } from '../core/source'
 import type { StoredTask } from '@crier/protocol'
@@ -72,7 +72,7 @@ export default defineBackground(() => {
     void session.set({ connState: state }).catch(() => {})
   })
 
-  const source = createDaemonSource(conn, async () => (await getSnapshot()).tasks)
+  const source = createDaemonSource(conn)
 
   async function refresh() {
     await conn.connect()

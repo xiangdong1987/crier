@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { StoredTask } from '@crier/protocol'
 import { mkTask } from '../core/testing'
-import { applySnapshot, type SnapshotStore, type Snapshot } from './poller'
+import { applySnapshot, type SnapshotStore, type Snapshot } from './snapshot'
 import { memoryArea } from './testing'
 
 const task = (id: string, status: StoredTask['status'] = 'pending'): StoredTask => mkTask({ id, body: `body ${id}`, status })

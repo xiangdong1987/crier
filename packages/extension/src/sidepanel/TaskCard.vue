@@ -51,14 +51,14 @@ async function run(msg: Parameters<typeof send>[0]): Promise<boolean> {
   return true
 }
 
-function go(reopen: boolean) {
+function go() {
   // Must start the copy synchronously inside the click handler (user gesture), before any await.
   try {
     void navigator.clipboard.writeText(props.task.body).catch(() => {})
   } catch {
     // ignore clipboard failure
   }
-  void run({ type: 'task:open', taskId: props.task.id, reopen })
+  void run({ type: 'task:open', taskId: props.task.id })
 }
 
 function startEdit() {
@@ -135,11 +135,11 @@ async function submitLink() {
 
       <div class="actions">
         <template v-if="mode === 'pending'">
-          <button class="btn btn-primary" data-testid="go" @click="go(false)">{{ t('go') }}</button>
+          <button class="btn btn-primary" data-testid="go" @click="go()">{{ t('go') }}</button>
           <button class="btn btn-secondary" data-testid="edit" @click="startEdit">{{ t('edit') }}</button>
         </template>
         <template v-else>
-          <button class="btn btn-primary" data-testid="reopen" @click="go(true)">{{ t('reopen') }}</button>
+          <button class="btn btn-primary" data-testid="reopen" @click="go()">{{ t('reopen') }}</button>
           <button class="btn btn-secondary" data-testid="manual" @click="toggle('link')">{{ t('manualLink') }}</button>
         </template>
         <button class="btn btn-ghost" data-testid="reject" @click="toggle('reject')">{{ t('reject') }}</button>

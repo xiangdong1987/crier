@@ -1,6 +1,6 @@
 {
   "name": "crier-extension",
-  "description": "Side panel that lists marketing drafts and fills them into X, Reddit and Xiaohongshu compose pages.",
+  "description": "Posting tasks from your local AI, in a side panel that fills them into X, Reddit and Xiaohongshu compose pages.",
   "private": true,
   "version": "0.1.0",
   "type": "module",

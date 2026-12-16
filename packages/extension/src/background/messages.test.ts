@@ -25,6 +25,7 @@ function setup(source: Partial<TaskSource> = {}, tasks: StoredTask[] = [opened('
     connect: vi.fn(async () => {}),
     pair: vi.fn(async () => ({ ok: true })),
     unpair: vi.fn(async () => {}),
+    lastError: vi.fn(() => null as 'version_mismatch' | null),
   }
   let now = 1000
   const handle = createMessageHandler({
@@ -38,8 +39,8 @@ function setup(source: Partial<TaskSource> = {}, tasks: StoredTask[] = [opened('
 
 describe('task:open', () => {
   it('marks opened, opens the adapter target and binds the tab', async () => {
-    const s = setup()
-    const r = await s.handle({ type: 'task:open', taskId: 't1', reopen: false })
+    const s = setup({}, [task('t1')])
+    const r = await s.handle({ type: 'task:open', taskId: 't1' })
     expect(r).toEqual({ ok: true })
     expect(s.src.markOpened).toHaveBeenCalledWith('t1')
     expect(s.openTab).toHaveBeenCalledTimes(1)
@@ -47,23 +48,28 @@ describe('task:open', () => {
     expect((await s.bindings.claimTab(42, 1001))?.taskId).toBe('t1')
   })
   it('does not open a tab when markOpened is rejected', async () => {
-    const s = setup({ markOpened: vi.fn(async () => { throw new RejectedError('expired') }) })
-    const r = await s.handle({ type: 'task:open', taskId: 't1', reopen: false })
+    const s = setup({ markOpened: vi.fn(async () => { throw new RejectedError('expired') }) }, [task('t1')])
+    const r = await s.handle({ type: 'task:open', taskId: 't1' })
     expect(r).toEqual({ ok: false, error: 'expired' })
     expect(s.openTab).not.toHaveBeenCalled()
   })
   it('a task with no page to open fails before markOpened', async () => {
     const s = setup({}, [{ ...task('t1', 'other'), kind: 'reply' }])
-    const r = (await s.handle({ type: 'task:open', taskId: 't1', reopen: false })) as { ok: boolean }
+    const r = (await s.handle({ type: 'task:open', taskId: 't1' })) as { ok: boolean }
     expect(r.ok).toBe(false)
     expect(s.src.markOpened).not.toHaveBeenCalled()
     expect(s.openTab).not.toHaveBeenCalled()
   })
-  it('reopen skips markOpened', async () => {
+  it('an already opened task is reopened without markOpened', async () => {
     const s = setup()
-    await s.handle({ type: 'task:open', taskId: 't1', reopen: true })
+    await s.handle({ type: 'task:open', taskId: 't1' })
     expect(s.src.markOpened).not.toHaveBeenCalled()
     expect(s.openTab).toHaveBeenCalled()
+  })
+  it('the task status decides, not what the panel thought: a pending task is marked opened', async () => {
+    const s = setup({}, [task('t1')])
+    await s.handle({ type: 'task:open', taskId: 't1', reopen: true } as never)
+    expect(s.src.markOpened).toHaveBeenCalledWith('t1')
   })
 })
 
@@ -97,7 +103,7 @@ describe('tab:claim', () => {
   })
   it('returns the task for a bound tab, null once expired or task gone', async () => {
     const s = setup()
-    await s.handle({ type: 'task:open', taskId: 't1', reopen: true })
+    await s.handle({ type: 'task:open', taskId: 't1' })
     const r = (await s.handle({ type: 'tab:claim' }, onX(42))) as { task: StoredTask; deadline: number }
     expect(r.task.id).toBe('t1')
     expect(r.deadline).toBe(1000 + 600000)
@@ -169,7 +175,9 @@ describe('extension-pages-only messages', () => {
   it.each([
     { type: 'conn:pair', code: '123456' },
     { type: 'conn:unpair' },
-    { type: 'task:open', taskId: 't1', reopen: false },
+    { type: 'tasks:get' },
+    { type: 'tasks:refresh' },
+    { type: 'task:open', taskId: 't1' },
     { type: 'task:reject', taskId: 't1' },
     { type: 'task:edit', taskId: 't1', body: 'b' },
     { type: 'task:link', taskId: 't1', url: 'https://x.com/a' },
@@ -183,6 +191,14 @@ describe('extension-pages-only messages', () => {
     expect(s.src.reject).not.toHaveBeenCalled()
     expect(s.src.editText).not.toHaveBeenCalled()
     expect(s.src.reportLink).not.toHaveBeenCalled()
+    expect(s.refresh).not.toHaveBeenCalled()
+    expect(r).not.toHaveProperty('tasks')
+  })
+  it('tasks:get reports the connection error', async () => {
+    const s = setup()
+    s.conn.state.mockReturnValue('offline' as never)
+    s.conn.lastError.mockReturnValue('version_mismatch')
+    expect(await s.handle({ type: 'tasks:get' })).toMatchObject({ state: 'offline', lastError: 'version_mismatch' })
   })
 })
 
@@ -220,7 +236,7 @@ describe('task:open race', () => {
       claimed = await handle({ type: 'tab:claim' }, onX(42))
       return 42
     })
-    await handle({ type: 'task:open', taskId: 't1', reopen: false }, { url: `${EXT_ORIGIN}sidepanel.html` })
+    await handle({ type: 'task:open', taskId: 't1' }, { url: `${EXT_ORIGIN}sidepanel.html` })
     expect((claimed as { task: { id: string } }).task.id).toBe('t1')
     expect(await bindings.claimTab(42, 1001)).not.toBeNull()
   })
@@ -258,7 +274,7 @@ describe('tab:published', () => {
 describe('misc', () => {
   it('tasks:get returns the snapshot and the connection state', async () => {
     const s = setup()
-    expect(await s.handle({ type: 'tasks:get' })).toEqual({ state: 'connected', tasks: [opened('t1')] })
+    expect(await s.handle({ type: 'tasks:get' })).toEqual({ state: 'connected', lastError: null, tasks: [opened('t1')] })
   })
   it('conn:state reports the state and kicks a connect', async () => {
     const s = setup()

@@ -30,7 +30,7 @@ pnpm install
 pnpm build
 ```
 
-Load the extension: open `chrome://extensions`, turn on Developer mode, choose "Load unpacked", and select `packages/extension/.output/chrome-mv3`. The extension ID is fixed (`hffkcogcdjkdefihffnankihckimdpil`) because the manifest carries a pinned key, so pairing survives reinstalls.
+Load the extension: open `chrome://extensions`, turn on Developer mode, choose "Load unpacked", and select `packages/extension/.output/chrome-mv3`. The extension ID is fixed (`hffkcogcdjkdefihffnankihckimdpil`) because the manifest carries a pinned key. The ID stays the same across reinstalls, but removing the extension deletes its stored key, so you must pair again after reinstalling.
 
 ## Pair the extension
 

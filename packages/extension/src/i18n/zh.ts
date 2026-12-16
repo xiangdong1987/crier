@@ -13,6 +13,7 @@ export const zh: Record<keyof typeof en, string> = {
   stats: '待发 {n} · 今天已发 {m}',
   settingsLink: '设置',
   offline: 'crier-mcp 没有运行。它随 AI 客户端启动，Crier 每 30 秒自动重连。',
+  versionMismatch: 'crier-mcp 版本不匹配——请用同一份代码重新构建 crier-mcp 和插件。',
   sectionPending: '待发',
   sectionOpened: '进行中',
   sectionRecent: '最近完成',

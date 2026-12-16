@@ -12,6 +12,7 @@ import TaskCard from './TaskCard.vue'
 const loaded = ref(false)
 const tasks = ref<StoredTask[]>([])
 const state = ref('')
+const lastError = ref<string | null>(null)
 const now = ref(Date.now())
 
 const groups = computed(() => splitTasks(tasks.value, now.value))
@@ -21,9 +22,10 @@ const dotClass = computed(() =>
   state.value === 'connected' ? 'dot-connected' : state.value === 'bad_key' ? 'dot-bad' : 'dot-offline')
 
 async function load() {
-  const r = (await send({ type: 'tasks:get' })) as { tasks?: StoredTask[]; state?: string } | undefined
+  const r = (await send({ type: 'tasks:get' })) as { tasks?: StoredTask[]; state?: string; lastError?: string | null } | undefined
   tasks.value = r?.tasks ?? []
   state.value = r?.state ?? ''
+  lastError.value = r?.lastError ?? null
   now.value = Date.now()
   loaded.value = true
 }
@@ -66,7 +68,9 @@ onUnmounted(() => {
     <main v-if="loaded" class="content">
       <SetupGuide v-if="needsSetup" :bad-key="state === 'bad_key'" @paired="load" />
       <template v-else>
-        <div v-if="state === 'offline'" class="alert" data-testid="offline">{{ t('offline') }}</div>
+        <div v-if="state === 'offline'" class="alert" data-testid="offline">
+          {{ lastError === 'version_mismatch' ? t('versionMismatch') : t('offline') }}
+        </div>
 
         <section class="section" data-testid="pending">
           <div class="section-head">

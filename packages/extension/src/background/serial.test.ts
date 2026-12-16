@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createNotificationClickHandler } from './panel'
-import { applySnapshot, type SnapshotStore, type Snapshot } from './poller'
+import { applySnapshot, type SnapshotStore, type Snapshot } from './snapshot'
 import { createSerialRunner } from './serial'
 import { memoryArea } from './testing'
 import type { StoredTask } from '@crier/protocol'

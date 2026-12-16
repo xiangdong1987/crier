@@ -13,6 +13,7 @@ export const en = {
   stats: 'Pending {n} · Posted today {m}',
   settingsLink: 'Settings',
   offline: 'crier-mcp is not running. It starts with your AI client; Crier reconnects every 30 seconds.',
+  versionMismatch: 'crier-mcp version mismatch — rebuild crier-mcp and the extension from the same checkout.',
   sectionPending: 'Pending',
   sectionOpened: 'In progress',
   sectionRecent: 'Done today',
