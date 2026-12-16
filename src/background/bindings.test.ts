@@ -27,4 +27,25 @@ describe('bindings', () => {
     await createBindings(area).bindTab(3, 'x', 0)
     expect((await createBindings(area).claimTab(3, 5))?.taskId).toBe('x')
   })
+  it('markFilled stores the first fill state; later calls do not overwrite it', async () => {
+    const b = createBindings(memoryArea())
+    await b.bindTab(7, 't1', 0)
+    await b.markFilled(7, 'https://x.com/intent/post', ['a'], 1)
+    await b.markFilled(7, 'https://x.com/home', ['b'], 2)
+    expect(await b.claimTab(7, 3)).toEqual({
+      taskId: 't1', deadline: BIND_WINDOW_MS, filled: true, startUrl: 'https://x.com/intent/post', baseline: ['a'],
+    })
+  })
+  it('markFilled ignores unbound or expired tabs; rebinding resets the fill state', async () => {
+    const b = createBindings(memoryArea())
+    await b.markFilled(9, 'u', [], 0)
+    expect(await b.claimTab(9, 0)).toBeNull()
+    await b.bindTab(7, 't1', 0)
+    await b.markFilled(7, 'u', ['a'], BIND_WINDOW_MS + 1)
+    expect((await b.claimTab(7, 1))?.filled).toBeUndefined()
+    await b.bindTab(7, 't1', 0)
+    await b.markFilled(7, 'u', ['a'], 1)
+    await b.bindTab(7, 't1', 2)
+    expect((await b.claimTab(7, 3))?.filled).toBeUndefined()
+  })
 })

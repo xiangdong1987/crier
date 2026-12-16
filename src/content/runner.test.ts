@@ -14,6 +14,7 @@ function setup(opts: { task?: Task | null; deadline?: number; html?: string } = 
   document.body.innerHTML = opts.html ?? ''
   const deps = {
     claim: vi.fn(async () => ({ task: opts.task === undefined ? task() : opts.task, deadline: opts.deadline ?? 600_000 })),
+    markFilled: vi.fn(async (_b: string[]) => {}),
     report: vi.fn(async (_url: string) => true),
     copy: vi.fn(async (_text: string) => {}),
     toast: vi.fn((_m: string) => {}),
@@ -52,6 +53,14 @@ describe('runOnPage', () => {
     d.copy.mockRejectedValue(new Error('denied'))
     await runOnPage(d)
     expect(d.toast.mock.calls[0][0]).toMatch(/side panel/i)
+    expect(d.toast.mock.calls[0][0]).toBe('Draft is on your clipboard from the side panel — paste it.')
+  })
+
+  it('page-fill channel: copy failure still points to the side panel copy button', async () => {
+    const d = setup({ deadline: 30_000 })
+    d.copy.mockRejectedValue(new Error('denied'))
+    await runOnPage(d)
+    expect(d.toast.mock.calls[0][0]).toBe('Copy failed, please copy the text from the side panel.')
   })
 
   it('timeout comes at the deadline', async () => {

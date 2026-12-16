@@ -16,6 +16,9 @@ export default defineContentScript({
   main() {
     void runOnPage({
       claim: () => browser.runtime.sendMessage({ type: 'tab:claim' }),
+      markFilled: async (baseline) => {
+        await browser.runtime.sendMessage({ type: 'tab:filled', baseline })
+      },
       report: async (url) => {
         const r = await browser.runtime.sendMessage({ type: 'tab:published', url })
         return !!(r && r.ok)

@@ -6,10 +6,18 @@ const ORIGINAL_TARGETS: Record<string, string> = {
   hn: 'https://news.ycombinator.com/submit',
 }
 
+const HOSTS = Object.values(ORIGINAL_TARGETS).map((u) => new URL(u).hostname)
+
 /** Channels without automation: open the page; the page script offers copy. */
 export const copyOnlyAdapter: PlatformAdapter = {
   copyOnly: true,
-  matches: () => false,
+  matches(url) {
+    try {
+      return HOSTS.includes(new URL(url).hostname)
+    } catch {
+      return false
+    }
+  },
   buildTarget(task: Task) {
     if (task.kind === 'reply') return task.sourceUrl ?? ''
     return ORIGINAL_TARGETS[task.channel] ?? task.sourceUrl ?? ''

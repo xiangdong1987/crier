@@ -3,6 +3,7 @@ export const en = {
   missingTitle: 'Title is missing, please fill it in.',
   copied: 'Text copied, please paste it.',
   copyFailed: 'Copy failed, please copy the text from the side panel.',
+  pasteFromPanel: 'Draft is on your clipboard from the side panel — paste it.',
   reported: 'Link reported.',
   notifyOneTitle: 'New draft',
   notifyManyTitle: 'New drafts',

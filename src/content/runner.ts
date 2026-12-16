@@ -1,9 +1,20 @@
 import { t } from '../i18n'
 import type { Task } from '../core/task'
 import { adapterFor } from '../platforms'
+import type { FillResult, PlatformAdapter } from '../platforms/types'
+
+export interface Claimed {
+  task: Task | null
+  deadline?: number
+  /** True when an earlier page load in this tab already filled; then `baseline` is that load's baseline. */
+  filled?: boolean
+  baseline?: string[]
+}
 
 export interface RunnerDeps {
-  claim(): Promise<{ task: Task | null; deadline?: number }>
+  claim(): Promise<Claimed>
+  /** Tell the background this tab has been filled (or copied), with the links seen right after. */
+  markFilled(baseline: string[]): Promise<void>
   report(url: string): Promise<boolean>
   copy(text: string): Promise<void>
   toast(message: string): void
@@ -12,25 +23,30 @@ export interface RunnerDeps {
   sleep(ms: number): Promise<void>
 }
 
-export type RunResult = 'idle' | 'filled' | 'reported' | 'timeout'
+export type RunResult = 'idle' | 'filled' | 'reported' | 'timeout' | 'error'
 
 const WAIT_INPUT_MS = 15_000
 const RETRY_MS = 500
 const POLL_MS = 2000
 
-export async function runOnPage(d: RunnerDeps): Promise<RunResult> {
-  const claimed = await d.claim()
-  const task = claimed.task
-  if (!task) return 'idle'
-  const deadline = claimed.deadline ?? Infinity
-  const adapter = adapterFor(task.channel)
+const NOT_FILLED: FillResult = { filled: false, missingTitle: false }
 
+async function tryFill(adapter: PlatformAdapter, task: Task, doc: Document): Promise<FillResult> {
+  try {
+    return await adapter.fill(task, doc)
+  } catch {
+    return NOT_FILLED
+  }
+}
+
+/** First page load in a bound tab: fill (or copy) and tell the user. Returns the baseline taken right after. */
+async function fillOnce(d: RunnerDeps, adapter: PlatformAdapter, task: Task, deadline: number): Promise<Set<string>> {
   let filled = false
   let missingTitle = false
   if (!adapter.copyOnly) {
     const start = d.now()
     for (;;) {
-      const r = await adapter.fill(task, d.doc)
+      const r = await tryFill(adapter, task, d.doc)
       if (r.filled) {
         filled = true
         missingTitle = r.missingTitle
@@ -48,11 +64,29 @@ export async function runOnPage(d: RunnerDeps): Promise<RunResult> {
       await d.copy(task.body)
       d.toast(t('copied'))
     } catch {
-      d.toast(t('copyFailed'))
+      // Copy-only drafts were already copied by the side panel click; the page has no gesture to copy again.
+      d.toast(t(adapter.copyOnly ? 'pasteFromPanel' : 'copyFailed'))
     }
   }
 
   const baseline = adapter.baselineLinks(d.doc)
+  try {
+    await d.markFilled([...baseline])
+  } catch {
+    // background unreachable: detection still works for this page load
+  }
+  return baseline
+}
+
+async function run(d: RunnerDeps): Promise<RunResult> {
+  const claimed = await d.claim()
+  const task = claimed.task
+  if (!task) return 'idle'
+  const deadline = claimed.deadline ?? Infinity
+  const adapter = adapterFor(task.channel)
+
+  const baseline = claimed.filled ? new Set(claimed.baseline ?? []) : await fillOnce(d, adapter, task, deadline)
+
   while (d.now() < deadline) {
     const url = adapter.detectPublished(task, d.doc, baseline)
     if (url && (await d.report(url))) {
@@ -62,4 +96,13 @@ export async function runOnPage(d: RunnerDeps): Promise<RunResult> {
     await d.sleep(POLL_MS)
   }
   return 'timeout'
+}
+
+/** Never rejects: the content script entrypoint fires and forgets. */
+export async function runOnPage(d: RunnerDeps): Promise<RunResult> {
+  try {
+    return await run(d)
+  } catch {
+    return 'error'
+  }
 }

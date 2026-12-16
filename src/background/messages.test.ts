@@ -53,22 +53,45 @@ describe('task:open', () => {
   })
 })
 
+const onX = (id: number, url = 'https://x.com/home') => ({ tab: { id }, url })
+
 describe('tab:claim', () => {
   it('returns null for unbound tabs', async () => {
     const s = setup()
-    expect(await s.handle({ type: 'tab:claim' }, { tab: { id: 5 } })).toEqual({ task: null })
+    expect(await s.handle({ type: 'tab:claim' }, onX(5))).toEqual({ task: null })
+  })
+  it('returns null when the sender page is not on the task platform', async () => {
+    const s = setup()
+    await s.bindings.bindTab(42, 't1', 1000)
+    expect(await s.handle({ type: 'tab:claim' }, onX(42, 'https://www.reddit.com/'))).toEqual({ task: null })
+    expect(await s.handle({ type: 'tab:claim' }, { tab: { id: 42 } })).toEqual({ task: null })
+  })
+  it('after tab:filled, later claims return the stored fill state', async () => {
+    const s = setup()
+    await s.bindings.bindTab(42, 't1', 1000)
+    const first = (await s.handle({ type: 'tab:claim' }, onX(42))) as Record<string, unknown>
+    expect(first.filled).toBe(false)
+    await s.handle({ type: 'tab:filled', baseline: ['https://x.com/me/status/1'] }, onX(42, 'https://x.com/intent/post'))
+    const again = (await s.handle({ type: 'tab:claim' }, onX(42))) as Record<string, unknown>
+    expect(again).toMatchObject({ filled: true, baseline: ['https://x.com/me/status/1'] })
+  })
+  it('tab:filled from a page off the task platform is ignored', async () => {
+    const s = setup()
+    await s.bindings.bindTab(42, 't1', 1000)
+    await s.handle({ type: 'tab:filled', baseline: [] }, onX(42, 'https://evil.example.com/'))
+    expect((await s.bindings.claimTab(42, 1001))?.filled).toBeUndefined()
   })
   it('returns the task for a bound tab, null once expired or task gone', async () => {
     const s = setup()
     await s.handle({ type: 'task:open', taskId: 't1', reopen: true })
-    const r = (await s.handle({ type: 'tab:claim' }, { tab: { id: 42 } })) as { task: Task; deadline: number }
+    const r = (await s.handle({ type: 'tab:claim' }, onX(42))) as { task: Task; deadline: number }
     expect(r.task.id).toBe('t1')
     expect(r.deadline).toBe(1000 + 600000)
     s.setNow(1000 + 600001)
-    expect(await s.handle({ type: 'tab:claim' }, { tab: { id: 42 } })).toEqual({ task: null })
+    expect(await s.handle({ type: 'tab:claim' }, onX(42))).toEqual({ task: null })
     const gone = setup({}, [])
     await gone.bindings.bindTab(9, 'zzz', 1000)
-    expect(await gone.handle({ type: 'tab:claim' }, { tab: { id: 9 } })).toEqual({ task: null })
+    expect(await gone.handle({ type: 'tab:claim' }, onX(9))).toEqual({ task: null })
   })
 })
 
@@ -76,7 +99,7 @@ describe('tab:published', () => {
   it('reports link, unbinds and refreshes', async () => {
     const s = setup()
     await s.bindings.bindTab(42, 't1', 1000)
-    await s.handle({ type: 'tab:published', url: 'https://x.com/a/status/1' }, { tab: { id: 42 } })
+    await s.handle({ type: 'tab:published', url: 'https://x.com/a/status/1' }, onX(42))
     expect(s.src.reportLink).toHaveBeenCalledWith('t1', 'https://x.com/a/status/1')
     expect(await s.bindings.claimTab(42, 1001)).toBeNull()
     expect(s.refresh).toHaveBeenCalled()
@@ -84,13 +107,19 @@ describe('tab:published', () => {
   it('gives up silently when rejected', async () => {
     const s = setup({ reportLink: vi.fn(async () => { throw new RejectedError('has link') }) })
     await s.bindings.bindTab(42, 't1', 1000)
-    await expect(s.handle({ type: 'tab:published', url: 'u' }, { tab: { id: 42 } })).resolves.toEqual({ ok: false })
+    await expect(s.handle({ type: 'tab:published', url: 'u' }, onX(42))).resolves.toEqual({ ok: false })
     expect(s.src.reportLink).toHaveBeenCalledTimes(1)
     expect(await s.bindings.claimTab(42, 1001)).toBeNull()
   })
   it('ignores tabs without a binding', async () => {
     const s = setup()
-    await s.handle({ type: 'tab:published', url: 'u' }, { tab: { id: 1 } })
+    await s.handle({ type: 'tab:published', url: 'u' }, onX(1))
+    expect(s.src.reportLink).not.toHaveBeenCalled()
+  })
+  it('ignores reports from a page off the task platform', async () => {
+    const s = setup()
+    await s.bindings.bindTab(42, 't1', 1000)
+    expect(await s.handle({ type: 'tab:published', url: 'u' }, onX(42, 'https://example.com/'))).toEqual({ ok: false })
     expect(s.src.reportLink).not.toHaveBeenCalled()
   })
 })

@@ -18,6 +18,11 @@ describe('copy-only', () => {
     expect(c.buildTarget(task({ kind: 'reply', channel: 'hn', sourceUrl: 'https://news.ycombinator.com/item?id=1' })))
       .toBe('https://news.ycombinator.com/item?id=1')
   })
+  it('matches only the pages the content script runs on', () => {
+    expect(c.matches('https://www.v2ex.com/new')).toBe(true)
+    expect(c.matches('https://news.ycombinator.com/item?id=1')).toBe(true)
+    expect(c.matches('https://example.com/')).toBe(false)
+  })
   it('does not fill or detect', async () => {
     expect(await c.fill(task(), document)).toEqual({ filled: false, missingTitle: false })
     expect(c.baselineLinks(document).size).toBe(0)

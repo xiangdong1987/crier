@@ -1,7 +1,7 @@
 import { adapterFor } from '../platforms'
 import { RejectedError, type TaskSource } from '../core/source'
 import type { Task } from '../core/task'
-import type { Bindings } from './bindings'
+import type { Binding, Bindings } from './bindings'
 import type { Snapshot } from './poller'
 
 export type Msg =
@@ -12,11 +12,14 @@ export type Msg =
   | { type: 'task:edit'; taskId: string; body: string; title?: string | null }
   | { type: 'task:link'; taskId: string; url: string }
   | { type: 'tab:claim' }
+  | { type: 'tab:filled'; baseline: string[] }
   | { type: 'tab:published'; url: string }
   | { type: 'token:captured'; token: string }
 
 export interface Sender {
   tab?: { id?: number }
+  /** URL of the page that sent the message. */
+  url?: string
 }
 
 export interface HandlerDeps {
@@ -48,6 +51,17 @@ export function createMessageHandler(d: HandlerDeps) {
     }
     await d.refresh()
     return { ok: true }
+  }
+
+  /** The bound task for the sending tab, only when the sender page is on that task's platform. */
+  async function boundTask(sender: Sender): Promise<{ tabId: number; binding: Binding; task: Task } | null> {
+    const tabId = sender.tab?.id
+    if (tabId === undefined || !sender.url) return null
+    const binding = await d.bindings.claimTab(tabId, d.now())
+    if (!binding) return null
+    const task = await findTask(binding.taskId)
+    if (!task || !adapterFor(task.channel).matches(sender.url)) return null
+    return { tabId, binding, task }
   }
 
   return async function handle(msg: Msg, sender: Sender = {}): Promise<unknown> {
@@ -83,22 +97,25 @@ export function createMessageHandler(d: HandlerDeps) {
       case 'task:link':
         return withSource((s) => s.reportLink(msg.taskId, msg.url))
       case 'tab:claim': {
-        const tabId = sender.tab?.id
-        if (tabId === undefined) return { task: null }
-        const b = await d.bindings.claimTab(tabId, d.now())
-        if (!b) return { task: null }
-        const task = (await findTask(b.taskId)) ?? null
-        return task ? { task, deadline: b.deadline } : { task: null }
+        const bound = await boundTask(sender)
+        if (!bound) return { task: null }
+        const b = bound.binding
+        return { task: bound.task, deadline: b.deadline, filled: !!b.filled, baseline: b.baseline ?? [] }
+      }
+      case 'tab:filled': {
+        const bound = await boundTask(sender)
+        if (!bound) return { ok: false }
+        await d.bindings.markFilled(bound.tabId, sender.url ?? '', msg.baseline, d.now())
+        return { ok: true }
       }
       case 'tab:published': {
-        const tabId = sender.tab?.id
-        if (tabId === undefined) return { ok: false }
-        const b = await d.bindings.claimTab(tabId, d.now())
-        if (!b) return { ok: false }
+        const bound = await boundTask(sender)
+        if (!bound) return { ok: false }
+        const tabId = bound.tabId
         const source = await d.getSource()
         if (!source) return { ok: false }
         try {
-          await source.reportLink(b.taskId, msg.url)
+          await source.reportLink(bound.task.id, msg.url)
         } catch (e) {
           if (e instanceof RejectedError) {
             await d.bindings.unbindTab(tabId)

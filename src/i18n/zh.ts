@@ -5,6 +5,7 @@ export const zh: Record<keyof typeof en, string> = {
   missingTitle: '缺标题，请手填',
   copied: '已复制正文，请粘贴',
   copyFailed: '复制失败，请从侧边栏复制正文',
+  pasteFromPanel: '正文已在剪贴板（侧边栏已复制），请粘贴',
   reported: '已回填链接',
   notifyOneTitle: '新草稿',
   notifyManyTitle: '新草稿',
