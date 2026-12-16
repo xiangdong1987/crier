@@ -37,13 +37,13 @@ export async function pollOnce(
     const pending = tasks.filter((t) => t.status === 'pending').length
     await store.setSnapshot({ tasks, authError: false })
     await setBadge(badgeText(pending, false))
+    if (fresh.length) await store.setSeen([...seen, ...fresh].slice(-SEEN_LIMIT))
     if (fresh.length === 1) {
       const t = tasks.find((x) => x.id === fresh[0])!
       await notify({ title: 'New draft', message: `${t.channel}: ${t.body.slice(0, 80)}`, taskId: t.id })
     } else if (fresh.length > 1) {
       await notify({ title: 'New drafts', message: `${fresh.length} new drafts` })
     }
-    if (fresh.length) await store.setSeen([...seen, ...fresh].slice(-SEEN_LIMIT))
   } catch (e) {
     if (e instanceof AuthError) {
       await store.clearToken()

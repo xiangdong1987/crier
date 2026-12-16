@@ -1,5 +1,7 @@
 import { browser } from 'wxt/browser'
 import { createBindings } from '../background/bindings'
+import { createNotificationClickHandler } from '../background/panel'
+import { createSerialRunner } from '../background/serial'
 import { createMessageHandler, type Msg } from '../background/messages'
 import { pollOnce, type PollStore, type Snapshot } from '../background/poller'
 import { createTokenStore, registerTokenScript } from '../background/token'
@@ -30,7 +32,9 @@ const pollStore: PollStore = {
   clearToken: () => tokenStore.clear(),
 }
 
-async function refresh() {
+const refresh = createSerialRunner(doRefresh)
+
+async function doRefresh() {
   const source = await getSource()
   if (!source) return
   await pollOnce(
@@ -78,14 +82,14 @@ export default defineBackground(() => {
   browser.alarms.onAlarm.addListener((a) => {
     if (a.name === ALARM) void refresh().catch(() => {})
   })
-  browser.notifications.onClicked.addListener(async () => {
-    try {
-      const w = await browser.windows.getLastFocused()
-      await (browser as { sidePanel?: { open(o: { windowId: number }): Promise<void> } }).sidePanel?.open({ windowId: w.id! })
-    } catch {
-      // opening the panel needs a user gesture context; ignore failures
-    }
+  let lastWindowId: number | undefined
+  void browser.windows.getLastFocused().then((w) => { lastWindowId = w.id }, () => {})
+  browser.windows.onFocusChanged.addListener((id) => {
+    if (id !== browser.windows.WINDOW_ID_NONE) lastWindowId = id
   })
+  browser.notifications.onClicked.addListener(
+    createNotificationClickHandler(() => lastWindowId, (browser as { sidePanel?: never }).sidePanel),
+  )
   browser.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes.settings) void schedule().then(refresh).catch(() => {})
   })
