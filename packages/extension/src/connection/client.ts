@@ -71,7 +71,7 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
   let connectingGen = -1
   let cancelReconnect: (() => void) | null = null
   let queue: Promise<unknown> = Promise.resolve()
-  let waiter: { reply(m: DaemonToExt): void; fail(error: string): void } | null = null
+  let waiter: { id: string; reply(m: DaemonToExt): void; fail(error: string): void } | null = null
   const snapshotFns = new Set<(tasks: StoredTask[]) => void>()
   const stateFns = new Set<(s: ConnState) => void>()
 
@@ -148,17 +148,31 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
       for (const fn of snapshotFns) fn(m.tasks)
     } else if (m.type === 'ack' || m.type === 'error') {
       const w = waiter
+      if (!w) return
+      if (m.type === 'ack' && m.id !== w.id) {
+        // Out-of-step reply: the pairing of requests and replies can no longer be trusted. Start over.
+        if (ws) breakSocket(ws)
+        return
+      }
       waiter = null
-      w?.reply(m)
+      w.reply(m)
     }
   }
 
-  function dropped(sock: WebSocketLike) {
+  function dropped(sock: WebSocketLike, immediate = false) {
     if (ws !== sock) return
     ws = null
     failWaiter('disconnected')
     setState('offline')
-    scheduleReconnect()
+    if (immediate) void connect().catch(() => {})
+    else scheduleReconnect()
+  }
+
+  /** Close a socket we no longer trust and reconnect right away. */
+  function breakSocket(sock: WebSocketLike) {
+    sock.onclose = sock.onerror = sock.onmessage = null
+    sock.close()
+    dropped(sock, true)
   }
 
   function adopt(p: Probe) {
@@ -273,9 +287,10 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
           if (waiter !== w) return
           waiter = null
           resolve({ ok: false, error: 'timeout' })
-          sock.close() // a reply may still arrive late; start over rather than mis-pair it with the next request
+          breakSocket(sock) // a reply may still arrive late; start over rather than mis-pair it with the next request
         }, SEND_TIMEOUT_MS)
         const w = {
+          id: 'id' in msg ? msg.id : '',
           reply(m: DaemonToExt) {
             cancel()
             if (m.type === 'ack') resolve({ ok: true, status: m.status })

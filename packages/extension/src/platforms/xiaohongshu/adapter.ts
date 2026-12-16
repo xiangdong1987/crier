@@ -1,4 +1,4 @@
-import type { Task } from '../../core/task'
+import type { StoredTask } from '@crier/protocol'
 import { fillField } from '../dom'
 import type { FillResult, PlatformAdapter } from '../types'
 import { XHS_SELECTORS as SEL } from './selectors'
@@ -14,7 +14,7 @@ export const xiaohongshuAdapter: PlatformAdapter = {
   },
   buildTarget: () => 'https://creator.xiaohongshu.com/publish/publish',
 
-  async fill(task: Task, doc: Document): Promise<FillResult> {
+  async fill(task: StoredTask, doc: Document): Promise<FillResult> {
     const body = doc.querySelector<HTMLElement>(SEL.bodyEditor)
     const title = doc.querySelector<HTMLElement>(SEL.titleInput)
     if (!body && !title) return { filled: false, missingTitle: false }

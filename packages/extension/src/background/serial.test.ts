@@ -3,12 +3,10 @@ import { createNotificationClickHandler } from './panel'
 import { applySnapshot, type SnapshotStore, type Snapshot } from './poller'
 import { createSerialRunner } from './serial'
 import { memoryArea } from './testing'
-import type { Task } from '../core/task'
+import type { StoredTask } from '@crier/protocol'
+import { mkTask } from '../core/testing'
 
-const task = (id: string): Task => ({
-  id, kind: 'original', channel: 'x', body: id, title: null, community: null, sourceUrl: null, sourceSummary: null,
-  status: 'pending', expiresAt: '2030-01-01T00:00:00Z', openedAt: null, channelEnabled: true, dashboardUrl: null,
-})
+const task = (id: string): StoredTask => mkTask({ id, body: id })
 
 describe('createSerialRunner with applySnapshot', () => {
   it('runs overlapping snapshot writes sequentially, notifies once per task, last snapshot wins', async () => {

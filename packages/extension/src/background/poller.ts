@@ -1,10 +1,11 @@
 import { t as tr } from '../i18n'
-import { badgeText, newPendingIds, type Task } from '../core/task'
+import type { StoredTask } from '@crier/protocol'
+import { badgeText, newPendingIds } from '../core/task'
 
 export const SEEN_LIMIT = 500
 
 export interface Snapshot {
-  tasks: Task[]
+  tasks: StoredTask[]
 }
 
 export interface SnapshotStore {
@@ -21,7 +22,7 @@ export interface Notice {
 
 /** Store a snapshot pushed by the daemon, update the badge, and notify once per newly seen pending task. */
 export async function applySnapshot(
-  tasks: Task[],
+  tasks: StoredTask[],
   store: SnapshotStore,
   notify: (n: Notice) => void | Promise<void>,
   setBadge: (text: string) => void | Promise<void>,
@@ -30,7 +31,7 @@ export async function applySnapshot(
   const fresh = newPendingIds(tasks, new Set(seen))
   const pending = tasks.filter((t) => t.status === 'pending').length
   await store.setSnapshot({ tasks })
-  await setBadge(badgeText(pending, false))
+  await setBadge(badgeText(pending))
   if (fresh.length) await store.setSeen([...seen, ...fresh].slice(-SEEN_LIMIT))
   if (fresh.length === 1) {
     const t = tasks.find((x) => x.id === fresh[0])!

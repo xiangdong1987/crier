@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { Task } from '../core/task'
+import type { StoredTask } from '@crier/protocol'
 import { t } from '../i18n'
 import { send } from './api'
 
-const props = defineProps<{ task: Task; mode: 'pending' | 'awaiting' }>()
+const props = defineProps<{ task: StoredTask; mode: 'pending' | 'awaiting' }>()
 const emit = defineEmits<{ (e: 'changed'): void }>()
 
 const editing = ref(false)
@@ -23,7 +23,7 @@ const expiry = computed(() => {
   return ms >= 3600_000 ? t('expiresInHours', { n: Math.floor(ms / 3600_000) }) : t('expiresInMinutes', { n: Math.max(1, Math.floor(ms / 60_000)) })
 })
 const clickedAgo = computed(() => {
-  const at = props.task.openedAt ? new Date(props.task.openedAt).getTime() : Date.now()
+  const at = new Date(props.task.updatedAt).getTime()
   return t('clickedAgo', { n: Math.max(0, Math.floor((Date.now() - at) / 60_000)) })
 })
 
@@ -108,11 +108,10 @@ async function submitLink() {
     <div v-else class="meta">{{ clickedAgo }}</div>
 
     <div v-if="mode === 'pending' && !editing" class="row">
-      <button data-testid="go" :disabled="!task.channelEnabled" @click="go(false)">{{ t('go') }}</button>
+      <button data-testid="go" @click="go(false)">{{ t('go') }}</button>
       <button data-testid="edit" @click="startEdit">{{ t('edit') }}</button>
       <button data-testid="reject" @click="rejecting = true">{{ t('reject') }}</button>
     </div>
-    <div v-if="mode === 'pending' && !task.channelEnabled" class="warn">{{ t('channelDisabled') }}</div>
     <div v-if="rejecting" class="row">
       <input v-model="reason" data-testid="reason-input" :placeholder="t('rejectReason')" />
       <button data-testid="reject-confirm" @click="confirmReject">{{ t('confirmReject') }}</button>
@@ -120,7 +119,7 @@ async function submitLink() {
     </div>
 
     <div v-if="mode === 'awaiting'" class="row">
-      <button data-testid="reopen" :disabled="!task.channelEnabled" @click="go(true)">{{ t('reopen') }}</button>
+      <button data-testid="reopen" @click="go(true)">{{ t('reopen') }}</button>
       <button data-testid="manual" @click="linking = true">{{ t('manualLink') }}</button>
     </div>
     <div v-if="linking" class="row">
@@ -129,7 +128,6 @@ async function submitLink() {
     </div>
 
     <div v-if="error" class="warn">{{ error }}</div>
-    <a v-if="task.dashboardUrl" :href="task.dashboardUrl" target="_blank" rel="noreferrer">{{ t('openInDashboard') }}</a>
   </div>
 </template>
 

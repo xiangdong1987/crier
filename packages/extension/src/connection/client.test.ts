@@ -231,8 +231,73 @@ describe('daemon connection', () => {
     await flush()
     s.t.fire(15_000)
     expect(await p).toEqual({ ok: false, error: 'timeout' })
-    await flush()
     expect(s.conn.state()).toBe('offline')
+    await flush()
+    // reconnects right away instead of waiting 30 s
+    expect(s.conn.state()).toBe('connected')
+    daemon.replies = true
+    expect(await s.conn.send({ type: 'open', id: 'a' })).toEqual({ ok: true, status: 'opened' })
+  })
+
+  async function connected() {
+    const area = memoryArea()
+    await area.set({ daemon: { key: daemon.key, port: PORTS[0] } })
+    const s = setup(area)
+    await s.conn.connect()
+    await flush()
+    return s
+  }
+
+  it('a socket dropping while an action is in flight fails it as disconnected; the next send works after reconnect', async () => {
+    const s = await connected()
+    daemon.replies = false
+    const p = s.conn.send({ type: 'open', id: 'a' })
+    await flush()
+    daemon.live[0].serverClose()
+    expect(await p).toEqual({ ok: false, error: 'disconnected' })
+    expect(await s.conn.send({ type: 'open', id: 'a' })).toEqual({ ok: false, error: 'offline' })
+    s.t.fire(RECONNECT_MS)
+    await flush()
+    daemon.replies = true
+    expect(await s.conn.send({ type: 'open', id: 'a' })).toEqual({ ok: true, status: 'opened' })
+  })
+
+  it('a snapshot and a ping arriving between a send and its ack do not resolve the waiter', async () => {
+    const s = await connected()
+    daemon.replies = false
+    let settled = false
+    const p = s.conn.send({ type: 'open', id: 'a' }).then((r) => { settled = true; return r })
+    await flush()
+    const ws = daemon.live[0]
+    ws.push({ type: 'snapshot', tasks: [stored('a'), stored('b')] })
+    ws.push({ type: 'ping' })
+    await flush()
+    expect(settled).toBe(false)
+    expect(s.snapshots.at(-1)).toHaveLength(2)
+    ws.push({ type: 'ack', id: 'a', status: 'opened' })
+    expect(await p).toEqual({ ok: true, status: 'opened' })
+  })
+
+  it('an ack for a different task id breaks the connection instead of resolving the waiter', async () => {
+    const s = await connected()
+    daemon.replies = false
+    const p = s.conn.send({ type: 'open', id: 'a' })
+    await flush()
+    daemon.live[0].push({ type: 'ack', id: 'other', status: 'opened' })
+    expect(await p).toEqual({ ok: false, error: 'disconnected' })
+    expect(daemon.live).toHaveLength(0)
+    await flush()
+    expect(s.conn.state()).toBe('connected') // reconnected immediately
+  })
+
+  it('a daemon error reply is still matched FIFO to the in-flight request', async () => {
+    const s = await connected()
+    daemon.replies = false
+    const p = s.conn.send({ type: 'open', id: 'a' })
+    await flush()
+    daemon.live[0].push({ type: 'error', code: 'bad_request', message: 'nope' })
+    expect(await p).toEqual({ ok: false, error: 'nope' })
+    expect(s.conn.state()).toBe('connected')
   })
 
   it('unpair clears the key and closes the socket without reconnecting', async () => {

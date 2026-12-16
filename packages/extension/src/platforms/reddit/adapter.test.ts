@@ -1,14 +1,14 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import type { Task } from '../../core/task'
+import type { StoredTask } from '@crier/protocol'
+import { mkTask } from '../../core/testing'
 import { redditAdapter as r } from './adapter'
 
-function task(over: Partial<Task> = {}): Task {
-  return {
+function task(over: Partial<StoredTask> = {}): StoredTask {
+  return mkTask({
     id: 't1', kind: 'original', channel: 'reddit', body: 'Body text', title: 'A title', community: 'test',
-    sourceUrl: null, sourceSummary: null, status: 'pending', expiresAt: '2030-01-01T00:00:00Z',
-    openedAt: null, channelEnabled: true, dashboardUrl: null, ...over,
-  }
+    ...over,
+  })
 }
 function load(name: string, url = 'https://www.reddit.com/'): Document {
   document.body.innerHTML = readFileSync(`src/platforms/reddit/fixtures/${name}.html`, 'utf8')

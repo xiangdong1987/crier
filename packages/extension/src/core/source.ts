@@ -1,12 +1,12 @@
 import type { ExtToDaemon } from '@crier/protocol'
 import { TRANSIENT_ERRORS, type DaemonConnection } from '../connection/client'
-import type { Task } from './task'
+import type { StoredTask } from '@crier/protocol'
 
 /** The task source refused the request (e.g. wrong status); retrying will not help. */
 export class RejectedError extends Error {}
 
 export interface TaskSource {
-  listTasks(): Promise<Task[]>
+  listTasks(): Promise<StoredTask[]>
   markOpened(id: string): Promise<void>
   reject(id: string, reason?: string): Promise<void>
   editText(id: string, body: string, title?: string | null): Promise<void>
@@ -14,7 +14,7 @@ export interface TaskSource {
 }
 
 /** TaskSource backed by the local daemon; `listTasks` returns the last snapshot. */
-export function createDaemonSource(conn: Pick<DaemonConnection, 'send'>, listTasks: () => Promise<Task[]>): TaskSource {
+export function createDaemonSource(conn: Pick<DaemonConnection, 'send'>, listTasks: () => Promise<StoredTask[]>): TaskSource {
   async function call(msg: ExtToDaemon): Promise<void> {
     const r = await conn.send(msg)
     if (r.ok) return

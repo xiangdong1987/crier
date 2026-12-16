@@ -1,12 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Task } from '../core/task'
+import type { StoredTask } from '@crier/protocol'
+import { mkTask } from '../core/testing'
 import { applySnapshot, type SnapshotStore, type Snapshot } from './poller'
 import { memoryArea } from './testing'
 
-const task = (id: string, status: Task['status'] = 'pending'): Task => ({
-  id, kind: 'original', channel: 'x', body: `body ${id}`, title: null, community: null, sourceUrl: null,
-  sourceSummary: null, status, expiresAt: '2030-01-01T00:00:00Z', openedAt: null, channelEnabled: true, dashboardUrl: null,
-})
+const task = (id: string, status: StoredTask['status'] = 'pending'): StoredTask => mkTask({ id, body: `body ${id}`, status })
 
 function storeOver(area = memoryArea()): SnapshotStore {
   return {

@@ -1,10 +1,10 @@
 import { t } from '../i18n'
-import type { Task } from '../core/task'
+import type { StoredTask } from '@crier/protocol'
 import { adapterFor } from '../platforms'
 import type { FillResult, PlatformAdapter } from '../platforms/types'
 
 export interface Claimed {
-  task: Task | null
+  task: StoredTask | null
   deadline?: number
   /** True when an earlier page load in this tab already filled; then `baseline` is that load's baseline. */
   filled?: boolean
@@ -31,7 +31,7 @@ const POLL_MS = 2000
 
 const NOT_FILLED: FillResult = { filled: false, missingTitle: false }
 
-async function tryFill(adapter: PlatformAdapter, task: Task, doc: Document): Promise<FillResult> {
+async function tryFill(adapter: PlatformAdapter, task: StoredTask, doc: Document): Promise<FillResult> {
   try {
     return await adapter.fill(task, doc)
   } catch {
@@ -40,7 +40,7 @@ async function tryFill(adapter: PlatformAdapter, task: Task, doc: Document): Pro
 }
 
 /** First page load in a bound tab: fill (or copy) and tell the user. Returns the baseline taken right after. */
-async function fillOnce(d: RunnerDeps, adapter: PlatformAdapter, task: Task, deadline: number): Promise<Set<string>> {
+async function fillOnce(d: RunnerDeps, adapter: PlatformAdapter, task: StoredTask, deadline: number): Promise<Set<string>> {
   let filled = false
   let missingTitle = false
   if (!adapter.copyOnly) {

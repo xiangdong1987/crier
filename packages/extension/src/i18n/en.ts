@@ -30,8 +30,6 @@ export const en = {
   cancel: 'Cancel',
   confirmReject: 'Confirm reject',
   rejectReason: 'Reason (optional)',
-  openInDashboard: 'Open in dashboard',
-  channelDisabled: 'Channel is turned off',
   clickedAgo: 'Opened {n} min ago',
   manualLink: 'Enter link manually',
   linkPlaceholder: 'https://...',

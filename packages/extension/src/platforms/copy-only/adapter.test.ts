@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import type { Task } from '../../core/task'
+import type { StoredTask } from '@crier/protocol'
+import { mkTask } from '../../core/testing'
 import { adapterFor } from '../index'
 import { copyOnlyAdapter as c } from './adapter'
 
-function task(over: Partial<Task> = {}): Task {
-  return {
-    id: 't1', kind: 'original', channel: 'v2ex', body: 'b', title: null, community: null,
-    sourceUrl: null, sourceSummary: null, status: 'pending', expiresAt: '2030-01-01T00:00:00Z',
-    openedAt: null, channelEnabled: true, dashboardUrl: null, ...over,
-  }
+function task(over: Partial<StoredTask> = {}): StoredTask {
+  return mkTask({
+    id: 't1', kind: 'original', channel: 'v2ex', body: 'b',
+    ...over,
+  })
 }
 
 describe('copy-only', () => {
@@ -21,8 +21,8 @@ describe('copy-only', () => {
   it('reply without a source opens the site new-post page; unknown channel gives no page', () => {
     expect(c.buildTarget(task({ kind: 'reply' }))).toBe('https://www.v2ex.com/new')
     expect(c.buildTarget(task({ kind: 'reply', channel: 'hn' }))).toBe('https://news.ycombinator.com/submit')
-    expect(c.buildTarget(task({ kind: 'reply', channel: 'other' }))).toBe('')
-    expect(c.buildTarget(task({ channel: 'other' }))).toBe('')
+    expect(c.buildTarget(task({ kind: 'reply', channel: 'other' as never }))).toBe('')
+    expect(c.buildTarget(task({ channel: 'other' as never }))).toBe('')
   })
   it('matches only the pages the content script runs on', () => {
     expect(c.matches('https://www.v2ex.com/new')).toBe(true)
@@ -36,6 +36,6 @@ describe('copy-only', () => {
   })
   it('adapterFor routes unknown channels here', () => {
     expect(adapterFor('v2ex')).toBe(c)
-    expect(adapterFor('whatever')).toBe(c)
+    expect(adapterFor('whatever' as never)).toBe(c)
   })
 })

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Task } from '../core/task'
+import type { StoredTask } from '@crier/protocol'
 
 const adapter = {
   fill: vi.fn(),
@@ -9,7 +9,7 @@ const adapter = {
 vi.mock('../platforms', () => ({ adapterFor: () => adapter }))
 import { runOnPage } from './runner'
 
-const task = { id: 't', kind: 'original', channel: 'reddit', body: 'B', title: null } as unknown as Task
+const task = { id: 't', kind: 'original', channel: 'reddit', body: 'B', title: null } as unknown as StoredTask
 
 function deps(deadline = 600_000, claimed: { filled?: boolean; baseline?: string[] } = {}) {
   let t = 0

@@ -1,17 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
 import { adapterFor } from '../platforms'
 import { RejectedError, type TaskSource } from '../core/source'
-import type { Task } from '../core/task'
+import type { StoredTask } from '@crier/protocol'
+import { mkTask } from '../core/testing'
 import { createBindings } from './bindings'
 import { createMessageHandler } from './messages'
 import { memoryArea } from './testing'
 
-const task = (id: string, channel = 'x'): Task => ({
-  id, kind: 'original', channel, body: 'hello', title: null, community: null, sourceUrl: null,
-  sourceSummary: null, status: 'pending', expiresAt: '2030-01-01T00:00:00Z', openedAt: null, channelEnabled: true, dashboardUrl: null,
-})
+const task = (id: string, channel = 'x'): StoredTask => mkTask({ id, channel: channel as StoredTask['channel'] })
 
-function setup(source: Partial<TaskSource> = {}, tasks: Task[] = [task('t1')]) {
+const opened = (id: string): StoredTask => ({ ...task(id), status: 'opened' })
+
+function setup(source: Partial<TaskSource> = {}, tasks: StoredTask[] = [opened('t1')]) {
   const bindings = createBindings(memoryArea())
   const src = {
     markOpened: vi.fn(async () => {}), reportLink: vi.fn(async () => {}),
@@ -96,7 +96,7 @@ describe('tab:claim', () => {
   it('returns the task for a bound tab, null once expired or task gone', async () => {
     const s = setup()
     await s.handle({ type: 'task:open', taskId: 't1', reopen: true })
-    const r = (await s.handle({ type: 'tab:claim' }, onX(42))) as { task: Task; deadline: number }
+    const r = (await s.handle({ type: 'tab:claim' }, onX(42))) as { task: StoredTask; deadline: number }
     expect(r.task.id).toBe('t1')
     expect(r.deadline).toBe(1000 + 600000)
     s.setNow(1000 + 600001)
@@ -104,6 +104,82 @@ describe('tab:claim', () => {
     const gone = setup({}, [])
     await gone.bindings.bindTab(9, 'zzz', 1000)
     expect(await gone.handle({ type: 'tab:claim' }, onX(9))).toEqual({ task: null })
+  })
+})
+
+describe('bound task lifecycle', () => {
+  it.each(['cancelled', 'expired', 'skipped', 'posted', 'pending'] as const)(
+    'tab:claim returns null and unbinds when the task is %s',
+    async (status) => {
+      const s = setup({}, [{ ...task('t1'), status }])
+      await s.bindings.bindTab(42, 't1', 1000)
+      expect(await s.handle({ type: 'tab:claim' }, onX(42))).toEqual({ task: null })
+      expect(await s.bindings.claimTab(42, 1001)).toBeNull()
+    },
+  )
+  it('unbinds when the task vanished from the snapshot', async () => {
+    const s = setup({}, [])
+    await s.bindings.bindTab(42, 'gone', 1000)
+    expect(await s.handle({ type: 'tab:claim' }, onX(42))).toEqual({ task: null })
+    expect(await s.bindings.claimTab(42, 1001)).toBeNull()
+  })
+  it('tab:published for a cancelled task does not report a link', async () => {
+    const s = setup({}, [{ ...task('t1'), status: 'cancelled' }])
+    await s.bindings.bindTab(42, 't1', 1000)
+    expect(await s.handle({ type: 'tab:published', url: 'https://x.com/a/status/1' }, onX(42))).toEqual({ ok: false })
+    expect(s.src.reportLink).not.toHaveBeenCalled()
+  })
+})
+
+describe('task:link', () => {
+  it('reports an http(s) link for an opened task', async () => {
+    const s = setup()
+    expect(await s.handle({ type: 'task:link', taskId: 't1', url: 'https://x.com/a/status/1' })).toEqual({ ok: true })
+    expect(s.src.reportLink).toHaveBeenCalledWith('t1', 'https://x.com/a/status/1')
+  })
+  it.each(['javascript:alert(1)', 'ftp://x.com/a', 'not a url', ''])('rejects %j', async (url) => {
+    const s = setup()
+    const r = (await s.handle({ type: 'task:link', taskId: 't1', url })) as { ok: boolean }
+    expect(r.ok).toBe(false)
+    expect(s.src.reportLink).not.toHaveBeenCalled()
+  })
+  it('rejects a link for a task that is not opened', async () => {
+    const s = setup({}, [task('t1')])
+    const r = (await s.handle({ type: 'task:link', taskId: 't1', url: 'https://x.com/a' })) as { ok: boolean }
+    expect(r.ok).toBe(false)
+    expect(s.src.reportLink).not.toHaveBeenCalled()
+  })
+})
+
+describe('task:reject', () => {
+  it('skips pending and opened tasks with an optional reason', async () => {
+    const s = setup({}, [task('p'), opened('o')])
+    expect(await s.handle({ type: 'task:reject', taskId: 'p', reason: 'dup' })).toEqual({ ok: true })
+    expect(await s.handle({ type: 'task:reject', taskId: 'o' })).toEqual({ ok: true })
+    expect(s.src.reject).toHaveBeenNthCalledWith(1, 'p', 'dup')
+    expect(s.src.reject).toHaveBeenNthCalledWith(2, 'o', undefined)
+  })
+})
+
+describe('extension-pages-only messages', () => {
+  const fromTab = { tab: { id: 7 }, url: 'https://x.com/home' }
+  it.each([
+    { type: 'conn:pair', code: '123456' },
+    { type: 'conn:unpair' },
+    { type: 'task:open', taskId: 't1', reopen: false },
+    { type: 'task:reject', taskId: 't1' },
+    { type: 'task:edit', taskId: 't1', body: 'b' },
+    { type: 'task:link', taskId: 't1', url: 'https://x.com/a' },
+  ] as const)('rejects $type from a tab', async (msg) => {
+    const s = setup()
+    const r = (await s.handle(msg, fromTab)) as { ok: boolean }
+    expect(r.ok).toBe(false)
+    expect(s.conn.pair).not.toHaveBeenCalled()
+    expect(s.conn.unpair).not.toHaveBeenCalled()
+    expect(s.src.markOpened).not.toHaveBeenCalled()
+    expect(s.src.reject).not.toHaveBeenCalled()
+    expect(s.src.editText).not.toHaveBeenCalled()
+    expect(s.src.reportLink).not.toHaveBeenCalled()
   })
 })
 
@@ -139,7 +215,7 @@ describe('tab:published', () => {
 describe('misc', () => {
   it('tasks:get returns the snapshot and the connection state', async () => {
     const s = setup()
-    expect(await s.handle({ type: 'tasks:get' })).toEqual({ state: 'connected', tasks: [task('t1')] })
+    expect(await s.handle({ type: 'tasks:get' })).toEqual({ state: 'connected', tasks: [opened('t1')] })
   })
   it('conn:state reports the state and kicks a connect', async () => {
     const s = setup()

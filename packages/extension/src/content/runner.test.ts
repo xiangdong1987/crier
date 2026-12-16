@@ -1,15 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Task } from '../core/task'
+import type { StoredTask } from '@crier/protocol'
+import { mkTask } from '../core/testing'
 import { runOnPage } from './runner'
 
-const task = (over: Partial<Task> = {}): Task => ({
-  id: 't1', kind: 'reply', channel: 'x', body: 'hello', title: null, community: null,
-  sourceUrl: 'https://x.com/a/status/1', sourceSummary: null, status: 'opened',
-  expiresAt: '2030-01-01T00:00:00Z', openedAt: null, channelEnabled: true, dashboardUrl: null,
+const task = (over: Partial<StoredTask> = {}): StoredTask => mkTask({
+  id: 't1', kind: 'reply', channel: 'x', body: 'hello', sourceUrl: 'https://x.com/a/status/1', status: 'opened',
   ...over,
 })
 
-function setup(opts: { task?: Task | null; deadline?: number; html?: string } = {}) {
+function setup(opts: { task?: StoredTask | null; deadline?: number; html?: string } = {}) {
   let t = 0
   document.body.innerHTML = opts.html ?? ''
   const deps = {

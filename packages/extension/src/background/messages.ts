@@ -1,6 +1,6 @@
 import { adapterFor } from '../platforms'
 import { RejectedError, type TaskSource } from '../core/source'
-import type { Task } from '../core/task'
+import type { StoredTask } from '@crier/protocol'
 import type { DaemonConnection } from '../connection/client'
 import type { Binding, Bindings } from './bindings'
 import type { Snapshot } from './poller'
@@ -38,10 +38,22 @@ export interface HandlerDeps {
 
 type Result = { ok: true } | { ok: false; error: string }
 
+const EXTENSION_PAGE_ONLY = new Set<Msg['type']>([
+  'task:open', 'task:reject', 'task:edit', 'task:link', 'conn:pair', 'conn:unpair',
+])
+
 const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
+function isHttpUrl(u: string): boolean {
+  try {
+    return /^https?:$/.test(new URL(u).protocol)
+  } catch {
+    return false
+  }
+}
+
 export function createMessageHandler(d: HandlerDeps) {
-  async function findTask(id: string): Promise<Task | undefined> {
+  async function findTask(id: string): Promise<StoredTask | undefined> {
     return (await d.getSnapshot()).tasks.find((t) => t.id === id)
   }
 
@@ -55,18 +67,27 @@ export function createMessageHandler(d: HandlerDeps) {
     return { ok: true }
   }
 
-  /** The bound task for the sending tab, only when the sender page is on that task's platform. */
-  async function boundTask(sender: Sender): Promise<{ tabId: number; binding: Binding; task: Task } | null> {
+  /**
+   * The bound task for the sending tab: it must still be in the snapshot and still `opened`
+   * (otherwise the binding is dropped), and the sender page must be on that task's platform.
+   */
+  async function boundTask(sender: Sender): Promise<{ tabId: number; binding: Binding; task: StoredTask } | null> {
     const tabId = sender.tab?.id
     if (tabId === undefined || !sender.url) return null
     const binding = await d.bindings.claimTab(tabId, d.now())
     if (!binding) return null
     const task = await findTask(binding.taskId)
-    if (!task || !adapterFor(task.channel).matches(sender.url)) return null
+    if (!task || task.status !== 'opened') {
+      await d.bindings.unbindTab(tabId)
+      return null
+    }
+    if (!adapterFor(task.channel).matches(sender.url)) return null
     return { tabId, binding, task }
   }
 
   return async function handle(msg: Msg, sender: Sender = {}): Promise<unknown> {
+    // Only extension pages (side panel, options) may drive the daemon; page scripts in tabs may not.
+    if (EXTENSION_PAGE_ONLY.has(msg.type) && sender.tab) return { ok: false, error: 'Not allowed from a page' }
     switch (msg.type) {
       case 'tasks:get': {
         const s = await d.getSnapshot()
@@ -96,8 +117,12 @@ export function createMessageHandler(d: HandlerDeps) {
         return withSource((s) => s.reject(msg.taskId, msg.reason))
       case 'task:edit':
         return withSource((s) => s.editText(msg.taskId, msg.body, msg.title))
-      case 'task:link':
+      case 'task:link': {
+        const task = await findTask(msg.taskId)
+        if (!task || task.status !== 'opened') return { ok: false, error: 'Only an opened task can take a link' }
+        if (!isHttpUrl(msg.url)) return { ok: false, error: 'The link must start with http:// or https://' }
         return withSource((s) => s.reportLink(msg.taskId, msg.url))
+      }
       case 'tab:claim': {
         const bound = await boundTask(sender)
         if (!bound) return { task: null }

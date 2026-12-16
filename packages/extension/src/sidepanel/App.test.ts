@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import type { Task } from '../core/task'
+import type { StoredTask } from '@crier/protocol'
+import { mkTask } from '../core/testing'
 
 const send = vi.fn()
 const watchers = new Set<() => void>()
@@ -15,14 +16,13 @@ vi.mock('./api', () => ({
 
 import App from './App.vue'
 
-const task = (over: Partial<Task> = {}): Task => ({
-  id: 't1', kind: 'reply', channel: 'x', body: 'draft body', title: null, community: null,
+const task = (over: Partial<StoredTask> = {}): StoredTask => mkTask({
+  id: 't1', kind: 'reply', channel: 'x', body: 'draft body',
   sourceUrl: 'https://x.com/a/status/1', sourceSummary: 'original post', status: 'pending',
-  expiresAt: new Date(Date.now() + 31 * 3600_000).toISOString(), openedAt: null,
-  channelEnabled: true, dashboardUrl: 'https://board.example.com/m/1', ...over,
+  expiresAt: new Date(Date.now() + 31 * 3600_000).toISOString(), ...over,
 })
 
-function reply(tasks: Task[], extra: Record<string, unknown> = {}) {
+function reply(tasks: StoredTask[], extra: Record<string, unknown> = {}) {
   send.mockImplementation(async (m: { type: string }) =>
     m.type === 'tasks:get' ? { tasks, state: 'connected', ...extra } : { ok: true })
 }
@@ -63,20 +63,13 @@ describe('side panel', () => {
   })
 
   it('splits tasks into pending and awaiting groups', async () => {
-    reply([task({ id: 'a' }), task({ id: 'b' }), task({ id: 'c', status: 'opened', openedAt: new Date(Date.now() - 12 * 60_000).toISOString() })])
+    reply([task({ id: 'a' }), task({ id: 'b' }), task({ id: 'c', status: 'opened', updatedAt: new Date(Date.now() - 12 * 60_000).toISOString() })])
     const w = await mountApp()
     expect(w.findAll('[data-testid=pending] [data-testid=card]')).toHaveLength(2)
     expect(w.findAll('[data-testid=awaiting] [data-testid=card]')).toHaveLength(1)
     expect(w.text()).toContain('Pending 2')
     expect(w.text()).toContain('Awaiting link 1')
     expect(w.text()).toContain('Opened 12 min ago')
-  })
-
-  it('disables Open when the channel is off and says why', async () => {
-    reply([task({ channelEnabled: false })])
-    const w = await mountApp()
-    expect(w.get('[data-testid=go]').attributes('disabled')).toBeDefined()
-    expect(w.text()).toContain('Channel is turned off')
   })
 
   it('says the daemon is not running when offline, still listing the last tasks', async () => {
@@ -116,7 +109,7 @@ describe('side panel', () => {
 
   it('Open again sends reopen:true and still works if the clipboard fails', async () => {
     ;(navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('denied'))
-    reply([task({ status: 'opened', openedAt: new Date().toISOString() })])
+    reply([task({ status: 'opened', updatedAt: new Date().toISOString() })])
     const w = await mountApp()
     await w.get('[data-testid=reopen]').trigger('click')
     await flushPromises()
@@ -125,7 +118,7 @@ describe('side panel', () => {
   })
 
   it('manual link: rejects non-http(s), sends valid ones', async () => {
-    reply([task({ status: 'opened', openedAt: new Date().toISOString() })])
+    reply([task({ status: 'opened', updatedAt: new Date().toISOString() })])
     const w = await mountApp()
     await w.get('[data-testid=manual]').trigger('click')
     await w.get('[data-testid=link-input]').setValue('javascript:alert(1)')

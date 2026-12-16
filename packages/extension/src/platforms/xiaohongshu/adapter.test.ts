@@ -1,14 +1,14 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import type { Task } from '../../core/task'
+import type { StoredTask } from '@crier/protocol'
+import { mkTask } from '../../core/testing'
 import { xiaohongshuAdapter as x } from './adapter'
 
-function task(over: Partial<Task> = {}): Task {
-  return {
+function task(over: Partial<StoredTask> = {}): StoredTask {
+  return mkTask({
     id: 't1', kind: 'original', channel: 'xiaohongshu', body: 'Body text', title: 'A title', community: null,
-    sourceUrl: null, sourceSummary: null, status: 'pending', expiresAt: '2030-01-01T00:00:00Z',
-    openedAt: null, channelEnabled: true, dashboardUrl: null, ...over,
-  }
+    ...over,
+  })
 }
 function load(): Document {
   document.body.innerHTML = readFileSync('src/platforms/xiaohongshu/fixtures/publish.html', 'utf8')

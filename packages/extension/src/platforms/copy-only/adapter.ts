@@ -1,4 +1,4 @@
-import type { Task } from '../../core/task'
+import type { StoredTask } from '@crier/protocol'
 import type { PlatformAdapter } from '../types'
 
 const ORIGINAL_TARGETS: Record<string, string> = {
@@ -18,7 +18,7 @@ export const copyOnlyAdapter: PlatformAdapter = {
       return false
     }
   },
-  buildTarget(task: Task) {
+  buildTarget(task: StoredTask) {
     if (task.kind === 'reply') return task.sourceUrl ?? ORIGINAL_TARGETS[task.channel] ?? ''
     return ORIGINAL_TARGETS[task.channel] ?? task.sourceUrl ?? ''
   },

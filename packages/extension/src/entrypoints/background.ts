@@ -5,9 +5,8 @@ import { createSerialRunner } from '../background/serial'
 import { createMessageHandler, type Msg } from '../background/messages'
 import { applySnapshot, type SnapshotStore, type Snapshot } from '../background/poller'
 import { createDaemonConnection, type ConnectionDeps } from '../connection/client'
-import { toLegacyTasks } from '../connection/legacy'
 import { createDaemonSource } from '../core/source'
-import type { Task } from '../core/task'
+import type { StoredTask } from '@crier/protocol'
 
 /** Wakes the worker to retry the daemon if it was suspended while offline (timers die with the worker). */
 const RECONNECT_ALARM = 'crier-reconnect'
@@ -43,7 +42,7 @@ export default defineBackground(() => {
     setSnapshot: (s) => session.set({ snapshot: s }),
   }
 
-  let latest: Task[] | null = null
+  let latest: StoredTask[] | null = null
   const storeLatest = createSerialRunner(async () => {
     if (!latest) return
     await applySnapshot(
@@ -62,7 +61,7 @@ export default defineBackground(() => {
   })
 
   conn.onSnapshot((tasks) => {
-    latest = toLegacyTasks(tasks)
+    latest = tasks
     void storeLatest()
   })
   conn.onState((state) => {

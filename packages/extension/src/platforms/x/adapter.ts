@@ -1,4 +1,4 @@
-import type { Task } from '../../core/task'
+import type { StoredTask } from '@crier/protocol'
 import type { FillResult, PlatformAdapter } from '../types'
 import { matchesDraft, setEditableText } from '../dom'
 import { X_SELECTORS } from './selectors'
@@ -54,7 +54,7 @@ export const xAdapter: PlatformAdapter = {
     }
   },
 
-  buildTarget(task: Task) {
+  buildTarget(task: StoredTask) {
     const params = new URLSearchParams({ text: task.body })
     if (task.kind === 'reply' && task.sourceUrl) {
       const id = extractTweetId(task.sourceUrl)
@@ -63,7 +63,7 @@ export const xAdapter: PlatformAdapter = {
     return `${INTENT_URL}?${params.toString()}`
   },
 
-  async fill(task: Task, doc: Document): Promise<FillResult> {
+  async fill(task: StoredTask, doc: Document): Promise<FillResult> {
     const box = doc.querySelector<HTMLElement>(X_SELECTORS.composeBox)
     if (!box) return { filled: false, missingTitle: false }
     if (!(box.textContent ?? '').trim()) setEditableText(box, task.body)

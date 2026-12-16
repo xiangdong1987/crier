@@ -1,18 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { splitTasks, type Task } from '../core/task'
+import type { StoredTask } from '@crier/protocol'
+import { splitTasks } from '../core/task'
 import { t } from '../i18n'
 import { openSettings, send, watchSnapshot } from './api'
 import TaskCard from './TaskCard.vue'
 
 const loaded = ref(false)
-const tasks = ref<Task[]>([])
+const tasks = ref<StoredTask[]>([])
 const state = ref('')
 
-const groups = computed(() => splitTasks(tasks.value))
+const groups = computed(() => splitTasks(tasks.value, Date.now()))
 
 async function load() {
-  const r = (await send({ type: 'tasks:get' })) as { tasks?: Task[]; state?: string } | undefined
+  const r = (await send({ type: 'tasks:get' })) as { tasks?: StoredTask[]; state?: string } | undefined
   tasks.value = r?.tasks ?? []
   state.value = r?.state ?? ''
   loaded.value = true
@@ -50,15 +51,15 @@ onUnmounted(() => unwatch?.())
       <div v-if="state === 'offline'" class="notice" data-testid="offline">{{ t('offline') }}</div>
       <div class="counts">
         <span>{{ t('pendingCount', { n: groups.pending.length }) }}</span>
-        <span>{{ t('awaitingCount', { n: groups.awaitingLink.length }) }}</span>
+        <span>{{ t('awaitingCount', { n: groups.opened.length }) }}</span>
       </div>
       <section data-testid="pending">
         <TaskCard v-for="x in groups.pending" :key="x.id" :task="x" mode="pending" @changed="load" />
       </section>
       <div v-if="!tasks.length" class="meta">{{ t('emptyList') }}</div>
-      <h4 v-if="groups.awaitingLink.length">{{ t('awaitingHeading') }}</h4>
+      <h4 v-if="groups.opened.length">{{ t('awaitingHeading') }}</h4>
       <section data-testid="awaiting">
-        <TaskCard v-for="x in groups.awaitingLink" :key="x.id" :task="x" mode="awaiting" @changed="load" />
+        <TaskCard v-for="x in groups.opened" :key="x.id" :task="x" mode="awaiting" @changed="load" />
       </section>
     </template>
   </div>

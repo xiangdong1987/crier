@@ -1,15 +1,15 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import type { Task } from '../../core/task'
+import type { StoredTask } from '@crier/protocol'
+import { mkTask } from '../../core/testing'
 import { adapterFor } from '../index'
 import { xAdapter } from './adapter'
 
-function task(over: Partial<Task> = {}): Task {
-  return {
+function task(over: Partial<StoredTask> = {}): StoredTask {
+  return mkTask({
     id: 't1', kind: 'original', channel: 'x', body: 'Hello world', title: null, community: null,
-    sourceUrl: null, sourceSummary: null, status: 'pending', expiresAt: '2030-01-01T00:00:00Z',
-    openedAt: null, channelEnabled: true, dashboardUrl: null, ...over,
-  }
+    ...over,
+  })
 }
 
 function docFrom(name: string): Document {

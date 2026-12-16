@@ -1,4 +1,4 @@
-import type { Task } from '../../core/task'
+import type { StoredTask } from '@crier/protocol'
 import { fillField, matchesDraft } from '../dom'
 import type { FillResult, PlatformAdapter } from '../types'
 import { REDDIT_SELECTORS as SEL } from './selectors'
@@ -44,14 +44,14 @@ export const redditAdapter: PlatformAdapter = {
     }
   },
 
-  buildTarget(task: Task) {
+  buildTarget(task: StoredTask) {
     if (task.kind === 'reply') return task.sourceUrl ?? ORIGIN
     return task.community
       ? `${ORIGIN}/r/${encodeURIComponent(task.community.replace(/^r\//, ''))}/submit`
       : `${ORIGIN}/submit`
   },
 
-  async fill(task: Task, doc: Document): Promise<FillResult> {
+  async fill(task: StoredTask, doc: Document): Promise<FillResult> {
     if (task.kind === 'reply') {
       const box = doc.querySelector<HTMLElement>(SEL.replyEditor)
       if (!box) return { filled: false, missingTitle: false }

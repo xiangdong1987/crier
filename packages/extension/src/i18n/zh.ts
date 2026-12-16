@@ -32,8 +32,6 @@ export const zh: Record<keyof typeof en, string> = {
   cancel: '取消',
   confirmReject: '确认拒绝',
   rejectReason: '原因（选填）',
-  openInDashboard: '在看板里打开',
-  channelDisabled: '渠道未开启',
   clickedAgo: '已点去发 {n} 分钟',
   manualLink: '手动填链接',
   linkPlaceholder: 'https://...',
