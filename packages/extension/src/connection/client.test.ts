@@ -1,0 +1,264 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { PROTOCOL_VERSION, type StoredTask } from '@crier/protocol'
+import { memoryArea } from '../background/testing'
+import { createDaemonConnection, PORTS, RECONNECT_MS, type WebSocketLike } from './client'
+
+const EXT_ID = 'abcdefghijklmnopabcdefghijklmnop'
+
+const stored = (id: string, status: StoredTask['status'] = 'pending'): StoredTask => ({
+  id, agent: 'Claude Code', channel: 'x', kind: 'original', body: `body ${id}`, title: null, community: null,
+  sourceUrl: null, sourceSummary: null, reason: null, externalId: null, status,
+  createdAt: '2026-12-16T00:00:00.000Z', updatedAt: '2026-12-16T00:00:00.000Z', expiresAt: '2030-01-01T00:00:00.000Z',
+  postedUrl: null, postedAt: null, finalBody: null, finalTitle: null, skipReason: null,
+})
+
+/** A fake daemon listening on one port; every other port refuses the connection. */
+class FakeDaemon {
+  port: number | null = PORTS[0]
+  key = 'k'.repeat(64)
+  code = '123456'
+  tasks: StoredTask[] = [stored('a')]
+  sockets: FakeWS[] = []
+  received: unknown[] = []
+  /** When false, action messages get no reply (to test timeouts). */
+  replies = true
+
+  get live() { return this.sockets.filter((s) => s.readyState === 1) }
+}
+
+let daemon: FakeDaemon
+
+class FakeWS implements WebSocketLike {
+  readyState = 0
+  onopen: (() => void) | null = null
+  onmessage: ((ev: { data: unknown }) => void) | null = null
+  onclose: (() => void) | null = null
+  onerror: (() => void) | null = null
+  constructor(public url: string) {
+    daemon.sockets.push(this)
+    const port = Number(new URL(url).port)
+    queueMicrotask(() => {
+      if (port !== daemon.port) { this.readyState = 3; this.onerror?.(); this.onclose?.(); return }
+      this.readyState = 1
+      this.onopen?.()
+    })
+  }
+  send(data: string) {
+    const m = JSON.parse(data)
+    daemon.received.push(m)
+    queueMicrotask(() => this.respond(m))
+  }
+  close() {
+    if (this.readyState === 3) return
+    this.readyState = 3
+    queueMicrotask(() => this.onclose?.())
+  }
+  push(m: unknown) { this.onmessage?.({ data: JSON.stringify(m) }) }
+  serverClose() { this.readyState = 3; this.onclose?.() }
+  private respond(m: { type: string; key?: string; code?: string; id?: string }) {
+    switch (m.type) {
+      case 'hello':
+        if (m.key !== daemon.key) { this.push({ type: 'error', code: 'bad_key', message: 'key rejected' }); this.serverClose(); return }
+        this.push({ type: 'welcome', protocolVersion: PROTOCOL_VERSION })
+        this.push({ type: 'snapshot', tasks: daemon.tasks })
+        return
+      case 'pair':
+        if (m.code !== daemon.code) { this.push({ type: 'error', code: 'bad_code', message: 'wrong' }); this.serverClose(); return }
+        this.push({ type: 'paired', key: daemon.key })
+        this.serverClose()
+        return
+      default:
+        if (!daemon.replies) return
+        if (m.id === 'missing') this.push({ type: 'error', code: 'bad_request', message: 'unknown task missing' })
+        else this.push({ type: 'ack', id: m.id, status: m.type === 'open' ? 'opened' : 'skipped' })
+    }
+  }
+}
+
+function timers() {
+  let seq = 0
+  const list = new Map<number, { fn: () => void; ms: number }>()
+  return {
+    setTimer(fn: () => void, ms: number) {
+      const id = ++seq
+      list.set(id, { fn, ms })
+      return () => void list.delete(id)
+    },
+    /** Fire every pending timer of exactly `ms`. */
+    fire(ms: number) {
+      for (const [id, t] of [...list]) if (t.ms === ms) { list.delete(id); t.fn() }
+    },
+    has(ms: number) { return [...list.values()].some((t) => t.ms === ms) },
+  }
+}
+
+const flush = () => new Promise((r) => setTimeout(r, 0))
+
+function setup(area = memoryArea()) {
+  const t = timers()
+  const conn = createDaemonConnection({
+    storage: area, WebSocketImpl: FakeWS, extensionId: EXT_ID, setTimer: t.setTimer,
+  })
+  const snapshots: StoredTask[][] = []
+  const states: string[] = []
+  conn.onSnapshot((s) => snapshots.push(s))
+  conn.onState((s) => states.push(s))
+  return { conn, area, t, snapshots, states }
+}
+
+beforeEach(() => {
+  daemon = new FakeDaemon()
+})
+
+describe('daemon connection', () => {
+  it('stays unpaired without a stored key', async () => {
+    const s = setup()
+    await s.conn.connect()
+    expect(s.conn.state()).toBe('unpaired')
+    expect(daemon.sockets).toHaveLength(0)
+  })
+
+  it('pairing tries ports in order, saves key + port, then connects with hello', async () => {
+    daemon.port = PORTS[2]
+    const s = setup()
+    const r = await s.conn.pair('123456')
+    expect(r).toEqual({ ok: true })
+    expect(daemon.received[0]).toEqual({ type: 'pair', code: '123456', extensionId: EXT_ID })
+    expect((await s.area.get('daemon')).daemon).toEqual({ key: daemon.key, port: PORTS[2] })
+    expect(s.conn.state()).toBe('connected')
+    expect(daemon.received.at(-1)).toEqual({ type: 'hello', key: daemon.key })
+    expect(daemon.sockets.map((w) => Number(new URL(w.url).port)).slice(0, 3)).toEqual([PORTS[0], PORTS[1], PORTS[2]])
+    expect(daemon.sockets[0].url).toBe(`ws://127.0.0.1:${PORTS[0]}/ext`)
+    await flush()
+    expect(s.snapshots.at(-1)?.map((x) => x.id)).toEqual(['a'])
+  })
+
+  it('a wrong pairing code reports bad_code and stays unpaired', async () => {
+    const s = setup()
+    expect(await s.conn.pair('000000')).toEqual({ ok: false, error: 'bad_code' })
+    expect(s.conn.state()).toBe('unpaired')
+    expect((await s.area.get('daemon')).daemon).toBeUndefined()
+  })
+
+  it('pairing with no daemon running reports offline', async () => {
+    daemon.port = null
+    const s = setup()
+    expect(await s.conn.pair('123456')).toEqual({ ok: false, error: 'offline' })
+    expect(daemon.sockets).toHaveLength(PORTS.length)
+  })
+
+  it('next start connects with hello using the saved key, trying the last good port first', async () => {
+    daemon.port = PORTS[3]
+    const area = memoryArea()
+    await area.set({ daemon: { key: daemon.key, port: PORTS[3] } })
+    const s = setup(area)
+    await s.conn.connect()
+    expect(s.conn.state()).toBe('connected')
+    expect(daemon.sockets).toHaveLength(1)
+    expect(daemon.received).toEqual([{ type: 'hello', key: daemon.key }])
+    expect(s.states).toEqual(['connected'])
+  })
+
+  it('bad_key clears the key and goes unpaired', async () => {
+    const area = memoryArea()
+    await area.set({ daemon: { key: 'stale', port: PORTS[0] } })
+    const s = setup(area)
+    await s.conn.connect()
+    expect(s.conn.state()).toBe('unpaired')
+    expect((await area.get('daemon')).daemon).toBeUndefined()
+    expect(s.t.has(RECONNECT_MS)).toBe(false)
+  })
+
+  it('no daemon -> offline, retries after 30 s; a dropped connection also retries after 30 s', async () => {
+    const area = memoryArea()
+    await area.set({ daemon: { key: daemon.key, port: PORTS[0] } })
+    const port = daemon.port
+    daemon.port = null
+    const s = setup(area)
+    await s.conn.connect()
+    expect(s.conn.state()).toBe('offline')
+    expect(s.t.has(RECONNECT_MS)).toBe(true)
+    daemon.port = port
+    s.t.fire(RECONNECT_MS)
+    await flush()
+    expect(s.conn.state()).toBe('connected')
+
+    daemon.live[0].serverClose()
+    expect(s.conn.state()).toBe('offline')
+    const before = daemon.sockets.length
+    await flush()
+    expect(daemon.sockets).toHaveLength(before) // waits, does not hammer
+    s.t.fire(RECONNECT_MS)
+    await flush()
+    expect(s.conn.state()).toBe('connected')
+  })
+
+  it('every later snapshot is delivered; invalid messages are ignored', async () => {
+    const area = memoryArea()
+    await area.set({ daemon: { key: daemon.key, port: PORTS[0] } })
+    const s = setup(area)
+    await s.conn.connect()
+    await flush()
+    const ws = daemon.live[0]
+    ws.push({ type: 'snapshot', tasks: [{ id: 'broken' }] })
+    ws.onmessage?.({ data: 'not json' })
+    ws.push({ type: 'ping' })
+    ws.push({ type: 'snapshot', tasks: [stored('a'), stored('b')] })
+    expect(s.snapshots.map((x) => x.map((t) => t.id))).toEqual([['a'], ['a', 'b']])
+  })
+
+  it('send returns the ack status, or the daemon error; actions are serialized', async () => {
+    const area = memoryArea()
+    await area.set({ daemon: { key: daemon.key, port: PORTS[0] } })
+    const s = setup(area)
+    await s.conn.connect()
+    const [a, b] = await Promise.all([
+      s.conn.send({ type: 'open', id: 'a' }),
+      s.conn.send({ type: 'skip', id: 'missing', reason: 'no' }),
+    ])
+    expect(a).toEqual({ ok: true, status: 'opened' })
+    expect(b).toEqual({ ok: false, error: 'unknown task missing' })
+  })
+
+  it('send while not connected fails fast; a lost reply times out and drops the socket', async () => {
+    const s = setup()
+    expect(await s.conn.send({ type: 'open', id: 'a' })).toEqual({ ok: false, error: 'offline' })
+
+    await s.area.set({ daemon: { key: daemon.key, port: PORTS[0] } })
+    await s.conn.connect()
+    daemon.replies = false
+    const p = s.conn.send({ type: 'open', id: 'a' })
+    await flush()
+    s.t.fire(15_000)
+    expect(await p).toEqual({ ok: false, error: 'timeout' })
+    await flush()
+    expect(s.conn.state()).toBe('offline')
+  })
+
+  it('unpair clears the key and closes the socket without reconnecting', async () => {
+    const area = memoryArea()
+    await area.set({ daemon: { key: daemon.key, port: PORTS[0] } })
+    const s = setup(area)
+    await s.conn.connect()
+    await s.conn.unpair()
+    await flush()
+    expect(s.conn.state()).toBe('unpaired')
+    expect(daemon.live).toHaveLength(0)
+    expect((await area.get('daemon')).daemon).toBeUndefined()
+    expect(s.t.has(RECONNECT_MS)).toBe(false)
+  })
+
+  it('never writes the key to the console', async () => {
+    const logs: unknown[] = []
+    const orig = { log: console.log, warn: console.warn, error: console.error }
+    console.log = console.warn = console.error = (...a: unknown[]) => void logs.push(...a)
+    try {
+      const s = setup()
+      await s.conn.pair('123456')
+      await flush()
+    } finally {
+      Object.assign(console, orig)
+    }
+    expect(JSON.stringify(logs)).not.toContain(daemon.key)
+  })
+})

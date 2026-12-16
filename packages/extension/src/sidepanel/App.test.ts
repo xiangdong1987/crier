@@ -3,11 +3,9 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import type { Task } from '../core/task'
 
 const send = vi.fn()
-const getSettings = vi.fn()
 const watchers = new Set<() => void>()
 vi.mock('./api', () => ({
   send: (m: unknown) => send(m),
-  getSettings: () => getSettings(),
   openUrl: vi.fn(),
   watchSnapshot: (cb: () => void) => {
     watchers.add(cb)
@@ -26,7 +24,7 @@ const task = (over: Partial<Task> = {}): Task => ({
 
 function reply(tasks: Task[], extra: Record<string, unknown> = {}) {
   send.mockImplementation(async (m: { type: string }) =>
-    m.type === 'tasks:get' ? { tasks, authError: false, ...extra } : { ok: true })
+    m.type === 'tasks:get' ? { tasks, state: 'connected', ...extra } : { ok: true })
 }
 
 async function mountApp() {
@@ -41,8 +39,6 @@ enableAutoUnmount(afterEach)
 
 beforeEach(() => {
   send.mockReset()
-  getSettings.mockReset()
-  getSettings.mockResolvedValue({ apiBaseUrl: 'https://api.example.com', dashboardUrl: 'https://board.example.com', product: 'p', pollMinutes: 5 })
   setLang('en-US')
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn(async () => {}) }, configurable: true })
 })
@@ -83,18 +79,17 @@ describe('side panel', () => {
     expect(w.text()).toContain('Channel is turned off')
   })
 
-  it('shows the re-login hint and dashboard link on authError', async () => {
-    reply([], { authError: true })
+  it('says the daemon is not running when offline, still listing the last tasks', async () => {
+    reply([task()], { state: 'offline' })
     const w = await mountApp()
-    expect(w.text()).toContain('login expired')
-    expect(w.get('a[data-testid=dashboard-link]').attributes('href')).toBe('https://board.example.com')
+    expect(w.get('[data-testid=offline]').text()).toContain('crier-mcp')
+    expect(w.findAll('[data-testid=pending] [data-testid=card]')).toHaveLength(1)
   })
 
-  it('guides to settings when not configured', async () => {
-    getSettings.mockResolvedValue(null)
-    reply([])
+  it('guides to settings when not paired', async () => {
+    reply([], { state: 'unpaired' })
     const w = await mountApp()
-    expect(w.text()).toContain('not set up')
+    expect(w.text()).toContain('not paired')
   })
 
   it('edit sends task:edit; title input only for original posts', async () => {

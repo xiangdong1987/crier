@@ -19,14 +19,19 @@ function setup(source: Partial<TaskSource> = {}, tasks: Task[] = [task('t1')]) {
   } as unknown as TaskSource
   const refresh = vi.fn(async () => {})
   const openTab = vi.fn(async () => 42 as number | undefined)
-  const saveToken = vi.fn(async () => {})
+  const conn = {
+    state: vi.fn(() => 'connected' as const),
+    connect: vi.fn(async () => {}),
+    pair: vi.fn(async () => ({ ok: true })),
+    unpair: vi.fn(async () => {}),
+  }
   let now = 1000
   const handle = createMessageHandler({
-    getSource: async () => src,
-    getSnapshot: async () => ({ tasks, authError: false }),
-    refresh, bindings, saveToken, openTab, now: () => now,
+    source: src, conn,
+    getSnapshot: async () => ({ tasks }),
+    refresh, bindings, openTab, now: () => now,
   })
-  return { handle, src, refresh, openTab, bindings, saveToken, setNow: (n: number) => { now = n } }
+  return { handle, src, refresh, openTab, bindings, conn, setNow: (n: number) => { now = n } }
 }
 
 describe('task:open', () => {
@@ -132,14 +137,26 @@ describe('tab:published', () => {
 })
 
 describe('misc', () => {
-  it('stores captured token and refreshes', async () => {
+  it('tasks:get returns the snapshot and the connection state', async () => {
     const s = setup()
-    await s.handle({ type: 'token:captured', token: 'abc' })
-    expect(s.saveToken).toHaveBeenCalledWith('abc')
-    expect(s.refresh).toHaveBeenCalled()
+    expect(await s.handle({ type: 'tasks:get' })).toEqual({ state: 'connected', tasks: [task('t1')] })
   })
-  it('tasks:get returns the snapshot', async () => {
+  it('conn:state reports the state and kicks a connect', async () => {
     const s = setup()
-    expect(await s.handle({ type: 'tasks:get' })).toMatchObject({ authError: false, tasks: [{ id: 't1' }] })
+    expect(await s.handle({ type: 'conn:state' })).toEqual({ state: 'connected' })
+    expect(s.conn.connect).toHaveBeenCalled()
+  })
+  it('conn:pair and conn:unpair go to the connection', async () => {
+    const s = setup()
+    expect(await s.handle({ type: 'conn:pair', code: '123456' })).toEqual({ ok: true })
+    expect(s.conn.pair).toHaveBeenCalledWith('123456')
+    expect(await s.handle({ type: 'conn:unpair' })).toEqual({ ok: true })
+    expect(s.conn.unpair).toHaveBeenCalled()
+  })
+  it('task:reject / task:edit / task:link report daemon errors', async () => {
+    const s = setup({ reject: vi.fn(async () => { throw new RejectedError('cannot skip task in status posted') }) })
+    expect(await s.handle({ type: 'task:reject', taskId: 't1' })).toEqual({ ok: false, error: 'cannot skip task in status posted' })
+    expect(await s.handle({ type: 'task:edit', taskId: 't1', body: 'b' })).toEqual({ ok: true })
+    expect(s.src.editText).toHaveBeenCalledWith('t1', 'b', undefined)
   })
 })

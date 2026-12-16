@@ -1,6 +1,7 @@
 import { adapterFor } from '../platforms'
 import { RejectedError, type TaskSource } from '../core/source'
 import type { Task } from '../core/task'
+import type { DaemonConnection } from '../connection/client'
 import type { Binding, Bindings } from './bindings'
 import type { Snapshot } from './poller'
 
@@ -14,7 +15,9 @@ export type Msg =
   | { type: 'tab:claim' }
   | { type: 'tab:filled'; baseline: string[] }
   | { type: 'tab:published'; url: string }
-  | { type: 'token:captured'; token: string }
+  | { type: 'conn:state' }
+  | { type: 'conn:pair'; code: string }
+  | { type: 'conn:unpair' }
 
 export interface Sender {
   tab?: { id?: number }
@@ -23,11 +26,12 @@ export interface Sender {
 }
 
 export interface HandlerDeps {
-  getSource(): Promise<TaskSource | null>
+  source: TaskSource
+  conn: Pick<DaemonConnection, 'state' | 'connect' | 'pair' | 'unpair'>
   getSnapshot(): Promise<Snapshot>
+  /** Make sure the daemon connection is up and the latest snapshot is stored. */
   refresh(): Promise<void>
   bindings: Bindings
-  saveToken(token: string): Promise<void>
   openTab(url: string): Promise<number | undefined>
   now(): number
 }
@@ -42,10 +46,8 @@ export function createMessageHandler(d: HandlerDeps) {
   }
 
   async function withSource(fn: (s: TaskSource) => Promise<void>): Promise<Result> {
-    const source = await d.getSource()
-    if (!source) return { ok: false, error: 'Not configured' }
     try {
-      await fn(source)
+      await fn(d.source)
     } catch (e) {
       return { ok: false, error: msgOf(e) }
     }
@@ -68,7 +70,7 @@ export function createMessageHandler(d: HandlerDeps) {
     switch (msg.type) {
       case 'tasks:get': {
         const s = await d.getSnapshot()
-        return { tasks: s.tasks, authError: s.authError, lastError: s.lastError }
+        return { tasks: s.tasks, state: d.conn.state() }
       }
       case 'tasks:refresh':
         await d.refresh()
@@ -78,11 +80,9 @@ export function createMessageHandler(d: HandlerDeps) {
         if (!task) return { ok: false, error: 'Task not found' }
         const target = adapterFor(task.channel).buildTarget(task)
         if (!target) return { ok: false, error: 'No page to open for this task' }
-        const source = await d.getSource()
-        if (!source) return { ok: false, error: 'Not configured' }
         if (!msg.reopen) {
           try {
-            await source.markOpened(task.id)
+            await d.source.markOpened(task.id)
           } catch (e) {
             return { ok: false, error: msgOf(e) }
           }
@@ -114,10 +114,8 @@ export function createMessageHandler(d: HandlerDeps) {
         const bound = await boundTask(sender)
         if (!bound) return { ok: false }
         const tabId = bound.tabId
-        const source = await d.getSource()
-        if (!source) return { ok: false }
         try {
-          await source.reportLink(bound.task.id, msg.url)
+          await d.source.reportLink(bound.task.id, msg.url)
         } catch (e) {
           if (e instanceof RejectedError) {
             await d.bindings.unbindTab(tabId)
@@ -129,9 +127,13 @@ export function createMessageHandler(d: HandlerDeps) {
         await d.refresh()
         return { ok: true }
       }
-      case 'token:captured':
-        await d.saveToken(msg.token)
-        await d.refresh()
+      case 'conn:state':
+        void d.conn.connect().catch(() => {})
+        return { state: d.conn.state() }
+      case 'conn:pair':
+        return d.conn.pair(msg.code)
+      case 'conn:unpair':
+        await d.conn.unpair()
         return { ok: true }
     }
   }
