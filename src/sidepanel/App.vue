@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { Settings } from '../core/settings'
 import { splitTasks, type Task } from '../core/task'
 import { t } from '../i18n'
-import { getSettings, openSettings, send } from './api'
+import { getSettings, openSettings, send, watchSnapshot } from './api'
 import TaskCard from './TaskCard.vue'
 
 const settings = ref<Settings | null>(null)
@@ -26,11 +26,18 @@ async function refresh() {
   await load()
 }
 
+let unwatch: (() => void) | null = null
+
 onMounted(async () => {
   settings.value = await getSettings()
   loaded.value = true
-  if (settings.value) await load()
+  if (!settings.value) return
+  unwatch = watchSnapshot(() => void load())
+  await load()
+  await refresh()
 })
+
+onUnmounted(() => unwatch?.())
 </script>
 
 <template>

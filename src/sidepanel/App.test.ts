@@ -1,10 +1,19 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import type { Task } from '../core/task'
 
 const send = vi.fn()
 const getSettings = vi.fn()
-vi.mock('./api', () => ({ send: (m: unknown) => send(m), getSettings: () => getSettings(), openUrl: vi.fn() }))
+const watchers = new Set<() => void>()
+vi.mock('./api', () => ({
+  send: (m: unknown) => send(m),
+  getSettings: () => getSettings(),
+  openUrl: vi.fn(),
+  watchSnapshot: (cb: () => void) => {
+    watchers.add(cb)
+    return () => watchers.delete(cb)
+  },
+}))
 
 import App from './App.vue'
 
@@ -28,6 +37,8 @@ async function mountApp() {
 
 const setLang = (l: string) => Object.defineProperty(navigator, 'language', { value: l, configurable: true })
 
+enableAutoUnmount(afterEach)
+
 beforeEach(() => {
   send.mockReset()
   getSettings.mockReset()
@@ -37,6 +48,24 @@ beforeEach(() => {
 })
 
 describe('side panel', () => {
+  it('shows the stored list, then asks the background to refresh and reloads', async () => {
+    reply([task()])
+    await mountApp()
+    expect(send.mock.calls.map((c) => c[0].type)).toEqual(['tasks:get', 'tasks:refresh', 'tasks:get'])
+  })
+
+  it('reloads when the stored snapshot changes, and stops listening on unmount', async () => {
+    reply([task()])
+    const w = await mountApp()
+    expect(watchers.size).toBe(1)
+    reply([task({ id: 'a' }), task({ id: 'b' })])
+    for (const cb of watchers) cb()
+    await flushPromises()
+    expect(w.findAll('[data-testid=pending] [data-testid=card]')).toHaveLength(2)
+    w.unmount()
+    expect(watchers.size).toBe(0)
+  })
+
   it('splits tasks into pending and awaiting groups', async () => {
     reply([task({ id: 'a' }), task({ id: 'b' }), task({ id: 'c', status: 'opened', openedAt: new Date(Date.now() - 12 * 60_000).toISOString() })])
     const w = await mountApp()

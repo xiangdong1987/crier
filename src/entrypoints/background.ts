@@ -1,6 +1,6 @@
 import { browser } from 'wxt/browser'
 import { createBindings } from '../background/bindings'
-import { createNotificationClickHandler } from '../background/panel'
+import { createNotificationClickHandler, createWindowTracker, enableActionClickOpens, type SidePanelApi } from '../background/panel'
 import { createSerialRunner } from '../background/serial'
 import { createMessageHandler, type Msg } from '../background/messages'
 import { pollOnce, type PollStore, type Snapshot } from '../background/poller'
@@ -14,6 +14,14 @@ const session = browser.storage.session
 
 const tokenStore = createTokenStore(local)
 const bindings = createBindings(session)
+const windows = createWindowTracker(session)
+const sidePanel = (browser as unknown as { sidePanel?: SidePanelApi }).sidePanel
+
+async function onBrowserStart() {
+  await enableActionClickOpens(sidePanel).catch(() => {})
+  await schedule()
+  await refresh()
+}
 
 async function getSource() {
   const settings = await loadSettings()
@@ -82,19 +90,17 @@ export default defineBackground(() => {
   browser.alarms.onAlarm.addListener((a) => {
     if (a.name === ALARM) void refresh().catch(() => {})
   })
-  let lastWindowId: number | undefined
-  void browser.windows.getLastFocused().then((w) => { lastWindowId = w.id }, () => {})
+  void windows.load().catch(() => {})
+  void browser.windows.getLastFocused().then((w) => (w.id === undefined ? undefined : windows.set(w.id))).catch(() => {})
   browser.windows.onFocusChanged.addListener((id) => {
-    if (id !== browser.windows.WINDOW_ID_NONE) lastWindowId = id
+    if (id !== browser.windows.WINDOW_ID_NONE) void windows.set(id).catch(() => {})
   })
-  browser.notifications.onClicked.addListener(
-    createNotificationClickHandler(() => lastWindowId, (browser as { sidePanel?: never }).sidePanel),
-  )
+  browser.notifications.onClicked.addListener(createNotificationClickHandler(() => windows.get(), sidePanel))
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes.settings) return
     const { oldValue, newValue } = changes.settings
     void clearTokenIfOriginChanged(oldValue, newValue, tokenStore).then(schedule).then(refresh).catch(() => {})
   })
-  browser.runtime.onInstalled.addListener(() => void schedule().then(refresh).catch(() => {}))
-  browser.runtime.onStartup.addListener(() => void schedule().then(refresh).catch(() => {}))
+  browser.runtime.onInstalled.addListener(() => void onBrowserStart().catch(() => {}))
+  browser.runtime.onStartup.addListener(() => void onBrowserStart().catch(() => {}))
 })
