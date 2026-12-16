@@ -1,4 +1,5 @@
 import { AuthError, type TaskSource } from '../core/source'
+import { t as tr } from '../i18n'
 import { badgeText, newPendingIds, type Task } from '../core/task'
 
 export const SEEN_LIMIT = 500
@@ -40,9 +41,9 @@ export async function pollOnce(
     if (fresh.length) await store.setSeen([...seen, ...fresh].slice(-SEEN_LIMIT))
     if (fresh.length === 1) {
       const t = tasks.find((x) => x.id === fresh[0])!
-      await notify({ title: 'New draft', message: `${t.channel}: ${t.body.slice(0, 80)}`, taskId: t.id })
+      await notify({ title: tr('notifyOneTitle'), message: `${t.channel}: ${t.body.slice(0, 80)}`, taskId: t.id })
     } else if (fresh.length > 1) {
-      await notify({ title: 'New drafts', message: `${fresh.length} new drafts` })
+      await notify({ title: tr('notifyManyTitle'), message: tr('notifyMany', { n: fresh.length }) })
     }
   } catch (e) {
     if (e instanceof AuthError) {
