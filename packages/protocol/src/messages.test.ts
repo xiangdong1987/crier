@@ -20,6 +20,12 @@ describe('message schemas', () => {
       { type: 'error', code: 'bad_key', message: 'm' }, { type: 'ack', id: '1', status: 'opened' },
     ]) expect(DaemonToExtSchema.safeParse(m).success).toBe(true)
   })
+  it('rejects bad posted url and bad edit', () => {
+    expect(ExtToDaemonSchema.safeParse({ type: 'posted', id: '1', url: 'javascript:alert(1)' }).success).toBe(false)
+    expect(ExtToDaemonSchema.safeParse({ type: 'edit', id: '1', body: '  ' }).success).toBe(false)
+    expect(ExtToDaemonSchema.safeParse({ type: 'edit', id: '1', body: 'a'.repeat(10001) }).success).toBe(false)
+    expect(ExtToDaemonSchema.safeParse({ type: 'edit', id: '1', body: 'b', title: 'a'.repeat(301) }).success).toBe(false)
+  })
   it('rejects unknown type and bad shapes', () => {
     expect(ExtToDaemonSchema.safeParse({ type: 'nope' }).success).toBe(false)
     expect(ExtToDaemonSchema.safeParse({ type: 'open' }).success).toBe(false)

@@ -44,7 +44,7 @@ describe('validateTaskInput', () => {
 
 describe('canTransition', () => {
   it.each([
-    ['pending', 'opened'], ['opened', 'posted'], ['opened', 'skipped'],
+    ['pending', 'opened'], ['pending', 'skipped'], ['opened', 'posted'], ['opened', 'skipped'],
     ['pending', 'expired'], ['opened', 'expired'], ['pending', 'cancelled'], ['opened', 'cancelled'],
   ] as [TaskStatus, TaskStatus][])('allows %s -> %s', (a, b) => expect(canTransition(a, b)).toBe(true))
   it.each([
@@ -67,8 +67,12 @@ describe('normalizeTaskInput / toResult', () => {
     expect(toResult(o)).toEqual({ id: 'id2', externalId: 'e', status: 'pending', postedUrl: null, postedAt: null,
       finalBody: null, finalTitle: null, skipReason: null, updatedAt: now.toISOString() })
   })
-  it('keeps explicit expiresAt', () => {
+  it('rejects overlong sourceSummary/reason', () => {
+    reject({ channel: 'x', kind: 'original', body: 'b', reason: 'a'.repeat(2001) })
+    reject({ channel: 'x', kind: 'original', body: 'b', sourceSummary: 'a'.repeat(2001) })
+  })
+  it('keeps explicit expiresAt (normalized)', () => {
     const r = validateTaskInput({ channel: 'x', kind: 'original', body: 'b', expiresAt: '2027-01-01T00:00:00Z' })
-    expect(normalizeTaskInput((r as any).task, now, 'a', 'i').expiresAt).toBe('2027-01-01T00:00:00Z')
+    expect(normalizeTaskInput((r as any).task, now, 'a', 'i').expiresAt).toBe('2027-01-01T00:00:00.000Z')
   })
 })

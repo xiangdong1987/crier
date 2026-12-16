@@ -8,21 +8,24 @@ export const TASK_STATUSES = ['pending', 'opened', 'posted', 'skipped', 'expired
 export type TaskStatus = (typeof TASK_STATUSES)[number]
 
 const HOUR = 3_600_000
-const httpUrl = z.string().url().refine((u) => /^https?:\/\//i.test(u), 'must be an http(s) URL')
+export const httpUrl = z.string().url().refine((u) => /^https?:\/\//i.test(u), 'must be an http(s) URL')
 const community = z
   .string()
   .transform((s) => s.trim().replace(/^\/?r\//i, '').replace(/\/+$/, ''))
   .pipe(z.string().min(1).max(50))
 
+export const bodyField = z.string().refine((s) => s.trim().length > 0, 'body must not be empty').pipe(z.string().max(10_000))
+export const titleField = z.string().max(300)
+
 export const TaskInput = z.object({
   channel: z.enum(CHANNELS),
   kind: z.enum(['reply', 'original']),
-  body: z.string().refine((s) => s.trim().length > 0, 'body must not be empty').pipe(z.string().max(10_000)),
-  title: z.string().max(300).optional(),
+  body: bodyField,
+  title: titleField.optional(),
   community: community.optional(),
   sourceUrl: httpUrl.optional(),
-  sourceSummary: z.string().optional(),
-  reason: z.string().optional(),
+  sourceSummary: z.string().max(2000).optional(),
+  reason: z.string().max(2000).optional(),
   expiresAt: z.string().datetime({ offset: true }).optional(),
   externalId: z.string().min(1).optional(),
 })
@@ -106,7 +109,7 @@ export function validateTaskInput(raw: unknown): { ok: true; task: TaskInput } |
 }
 
 const ALLOWED: Record<TaskStatus, TaskStatus[]> = {
-  pending: ['opened', 'expired', 'cancelled'],
+  pending: ['opened', 'skipped', 'expired', 'cancelled'],
   opened: ['posted', 'skipped', 'expired', 'cancelled'],
   posted: [], skipped: [], expired: [], cancelled: [],
 }
@@ -128,7 +131,7 @@ export function normalizeTaskInput(input: TaskInput, now: Date, agent: string, i
     externalId: input.externalId ?? null,
     status: 'pending',
     createdAt: iso, updatedAt: iso,
-    expiresAt: input.expiresAt ?? new Date(now.getTime() + ttl).toISOString(),
+    expiresAt: input.expiresAt ? new Date(input.expiresAt).toISOString() : new Date(now.getTime() + ttl).toISOString(),
     postedUrl: null, postedAt: null, finalBody: null, finalTitle: null, skipReason: null,
   }
 }
