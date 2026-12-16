@@ -29,3 +29,15 @@ export function fillField(el: HTMLElement, text: string): void {
     setEditableText(el, text)
   }
 }
+
+const MATCH_LEN = 40
+
+function normText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+/** True when `text` contains the first 40 characters of the draft (whitespace-collapsed, case-insensitive). */
+export function matchesDraft(draft: string, text: string): boolean {
+  const needle = normText(draft).slice(0, MATCH_LEN).trim()
+  return !!needle && normText(text).includes(needle)
+}

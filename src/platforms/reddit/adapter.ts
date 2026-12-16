@@ -1,5 +1,5 @@
 import type { Task } from '../../core/task'
-import { fillField } from '../dom'
+import { fillField, matchesDraft } from '../dom'
 import type { FillResult, PlatformAdapter } from '../types'
 import { REDDIT_SELECTORS as SEL } from './selectors'
 
@@ -24,12 +24,6 @@ function currentHref(doc: Document): string {
 function currentUser(doc: Document): string | null {
   const href = doc.querySelector(SEL.currentUser)?.getAttribute('href')
   return href?.match(/^\/user\/([^/]+)/)?.[1] ?? null
-}
-
-const MATCH_LEN = 40
-
-function norm(text: string): string {
-  return text.replace(/\s+/g, ' ').trim().toLowerCase()
 }
 
 function commentLink(permalink: string): string {
@@ -67,7 +61,7 @@ export const redditAdapter: PlatformAdapter = {
     const body = doc.querySelector<HTMLElement>(SEL.bodyEditor)
     const title = doc.querySelector<HTMLElement>(SEL.titleInput)
     if (!body && !title) return { filled: false, missingTitle: false }
-    const missingTitle = task.title === null
+    const missingTitle = task.title === null || !title
     if (title && task.title !== null) fillField(title, task.title)
     if (body) fillField(body, task.body)
     return { filled: true, missingTitle }
@@ -84,19 +78,19 @@ export const redditAdapter: PlatformAdapter = {
   },
 
   detectPublished(task, doc, baseline) {
-    if (task.kind === 'original') {
-      const link = postUrl(currentHref(doc))
-      return link && !baseline.has(link) ? link : null
-    }
     const me = currentUser(doc)
     if (!me) return null
-    const needle = norm(task.body).slice(0, MATCH_LEN).trim()
+    if (task.kind === 'original') {
+      const link = postUrl(currentHref(doc))
+      if (!link || baseline.has(link)) return null
+      const author = doc.querySelector(SEL.post)?.getAttribute('author') ?? ''
+      return author.toLowerCase() === me.toLowerCase() ? link : null
+    }
     for (const c of doc.querySelectorAll(SEL.comment)) {
       if ((c.getAttribute('author') ?? '').toLowerCase() !== me.toLowerCase()) continue
       const link = commentLink(c.getAttribute('permalink') ?? '')
       if (!link || baseline.has(link)) continue
-      const text = norm(c.querySelector(SEL.commentText)?.textContent ?? '')
-      if (needle && text.includes(needle)) return link
+      if (matchesDraft(task.body, c.querySelector(SEL.commentText)?.textContent ?? '')) return link
     }
     return null
   },

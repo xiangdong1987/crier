@@ -40,6 +40,11 @@ describe('fill original', () => {
     expect((doc.querySelector('textarea[name=title]') as HTMLTextAreaElement).value).toBe('')
     expect(doc.querySelector('[contenteditable]')!.textContent).toBe('Body text')
   })
+  it('title input not found: body filled, missingTitle', async () => {
+    const doc = load('submit')
+    doc.querySelector('textarea[name=title]')!.remove()
+    expect(await r.fill(task(), doc)).toEqual({ filled: true, missingTitle: true })
+  })
   it('no editor: not filled', async () => {
     expect(await r.fill(task(), load('thread-no-user'))).toEqual({ filled: false, missingTitle: false })
   })
@@ -55,11 +60,25 @@ describe('fill reply', () => {
 
 describe('detect original', () => {
   it('baseline holds starting url; nothing detected until it changes', () => {
-    const doc = load('submit', 'https://www.reddit.com/r/test/submit')
-    const base = r.baselineLinks(doc)
-    expect(r.detectPublished(task(), doc, base)).toBeNull()
-    ;(window as any).happyDOM.setURL('https://www.reddit.com/r/test/comments/xyz789/a_title/?utm=1')
+    const base = r.baselineLinks(load('submit', 'https://www.reddit.com/r/test/submit'))
+    expect(r.detectPublished(task(), document, base)).toBeNull()
+    const doc = load('post', 'https://www.reddit.com/r/test/comments/xyz789/a_title/?utm=1')
     expect(r.detectPublished(task(), doc, base)).toBe('https://www.reddit.com/r/test/comments/xyz789/')
+  })
+  it('post by another author: null', () => {
+    const doc = load('post', 'https://www.reddit.com/r/test/comments/xyz789/a_title/')
+    doc.querySelector('shreddit-post')!.setAttribute('author', 'bob')
+    expect(r.detectPublished(task(), doc, new Set())).toBeNull()
+  })
+  it('post page with unknown current user: null', () => {
+    const doc = load('post', 'https://www.reddit.com/r/test/comments/xyz789/a_title/')
+    doc.querySelector('header')!.remove()
+    expect(r.detectPublished(task(), doc, new Set())).toBeNull()
+  })
+  it('post page without a post author: null', () => {
+    const doc = load('post', 'https://www.reddit.com/r/test/comments/xyz789/a_title/')
+    doc.querySelector('shreddit-post')!.remove()
+    expect(r.detectPublished(task(), doc, new Set())).toBeNull()
   })
   it('already on a comments page at baseline is never returned', () => {
     const doc = load('submit', 'https://www.reddit.com/r/test/comments/old1/x/')

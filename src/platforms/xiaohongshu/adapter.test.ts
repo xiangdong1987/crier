@@ -31,6 +31,11 @@ describe('xiaohongshu', () => {
     expect((doc.querySelector('input') as HTMLInputElement).value).toBe('')
     expect(doc.querySelector('.ql-editor')!.textContent).toBe('Body text')
   })
+  it('title input not found: body filled, missingTitle', async () => {
+    const doc = load()
+    doc.querySelector('input')!.remove()
+    expect(await x.fill(task(), doc)).toEqual({ filled: true, missingTitle: true })
+  })
   it('never detects', () => {
     expect(x.baselineLinks(document).size).toBe(0)
     expect(x.detectPublished(task(), document, new Set())).toBeNull()

@@ -18,7 +18,7 @@ export const xiaohongshuAdapter: PlatformAdapter = {
     const body = doc.querySelector<HTMLElement>(SEL.bodyEditor)
     const title = doc.querySelector<HTMLElement>(SEL.titleInput)
     if (!body && !title) return { filled: false, missingTitle: false }
-    const missingTitle = task.title === null
+    const missingTitle = task.title === null || !title
     if (title && task.title !== null) fillField(title, task.title)
     if (body) fillField(body, task.body)
     return { filled: true, missingTitle }

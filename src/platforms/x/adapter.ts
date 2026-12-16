@@ -1,6 +1,6 @@
 import type { Task } from '../../core/task'
 import type { FillResult, PlatformAdapter } from '../types'
-import { setEditableText } from '../dom'
+import { matchesDraft, setEditableText } from '../dom'
 import { X_SELECTORS } from './selectors'
 
 const INTENT_URL = 'https://twitter.com/intent/tweet'
@@ -30,6 +30,18 @@ function currentUser(doc: Document): string | null {
   const href = doc.querySelector(X_SELECTORS.profileLink)?.getAttribute('href')
   const user = href?.split('/').filter(Boolean)[0]
   return user ?? null
+}
+
+/** The rendered post with this status id, when its text starts like the draft. */
+function postMatchesDraft(doc: Document, id: string, draft: string): boolean {
+  for (const article of doc.querySelectorAll(X_SELECTORS.article)) {
+    const ownsId = [...article.querySelectorAll(X_SELECTORS.statusLink)].some(
+      (a) => parseStatus(a.getAttribute('href') ?? '')?.id === id,
+    )
+    if (!ownsId) continue
+    if (matchesDraft(draft, article.querySelector(X_SELECTORS.tweetText)?.textContent ?? '')) return true
+  }
+  return false
 }
 
 export const xAdapter: PlatformAdapter = {
@@ -67,14 +79,14 @@ export const xAdapter: PlatformAdapter = {
     return out
   },
 
-  detectPublished(_task, doc, baseline) {
+  detectPublished(task, doc, baseline) {
     const me = currentUser(doc)
     if (!me) return null
     for (const a of doc.querySelectorAll<HTMLAnchorElement>(`${X_SELECTORS.toast} ${X_SELECTORS.statusLink}`)) {
       const s = parseStatus(a.getAttribute('href') ?? '')
       if (!s || s.user.toLowerCase() !== me.toLowerCase()) continue
       const link = normalized(s.user, s.id)
-      if (!baseline.has(link)) return link
+      if (!baseline.has(link) && postMatchesDraft(doc, s.id, task.body)) return link
     }
     return null
   },

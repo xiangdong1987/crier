@@ -72,10 +72,18 @@ describe('detectPublished', () => {
     const baseline = new Set(['https://x.com/me_user/status/222'])
     expect(xAdapter.detectPublished(task(), doc, baseline)).toBeNull()
   })
-  it('new own status link not in baseline -> returned', () => {
-    const doc = docFrom('toast-own')
+  it('new own status link whose post text starts like the draft -> returned', () => {
+    const doc = docFrom('toast-own-article')
     const baseline = new Set(['https://x.com/me_user/status/111'])
     expect(xAdapter.detectPublished(task(), doc, baseline)).toBe('https://x.com/me_user/status/222')
+  })
+  it('new own status link whose post text does not match the draft -> null', () => {
+    const doc = docFrom('toast-own-article')
+    expect(xAdapter.detectPublished(task({ body: 'Something else entirely' }), doc, new Set())).toBeNull()
+  })
+  it('post article not rendered yet -> null (caller polls again)', () => {
+    const doc = docFrom('toast-own')
+    expect(xAdapter.detectPublished(task(), doc, new Set(['https://x.com/me_user/status/111']))).toBeNull()
   })
   it('other author -> null', () => {
     const doc = docFrom('toast-other')
