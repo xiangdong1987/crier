@@ -1,27 +1,15 @@
 {
   "name": "crier",
-  "description": "Side panel that lists marketing drafts and fills them into X, Reddit and Xiaohongshu compose pages.",
   "private": true,
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "dev": "wxt",
-    "build": "wxt build",
-    "zip": "wxt zip",
-    "test": "vitest run && node scripts/check-hygiene.mjs",
-    "check:hygiene": "node scripts/check-hygiene.mjs",
-    "postinstall": "wxt prepare"
+    "test": "pnpm -r test && vitest run && node scripts/check-hygiene.mjs",
+    "build": "pnpm -r build",
+    "check:hygiene": "node scripts/check-hygiene.mjs"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.1.1",
-    "@vue/test-utils": "^2.6.0",
-    "@wxt-dev/module-vue": "^1.0.3",
-    "happy-dom": "^21.0.4",
-    "typescript": "^5.9.3",
-    "vitest": "^3.2.7",
-    "vue": "^3.5.47",
-    "vue-tsc": "^3.4.2",
-    "wxt": "^0.20.27"
+    "vitest": "^3.2.7"
   }
 }
