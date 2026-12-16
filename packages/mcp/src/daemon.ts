@@ -16,6 +16,7 @@ const HOST = '127.0.0.1'
 const PORT_TRIES = 10
 const MAX_PAYLOAD = 256 * 1024
 const AUTH_TIMEOUT_MS = 5000
+const MAX_UNAUTHED_EXT = 8
 const SWEEP_MS = 60_000
 const EXT_PREFIX = 'chrome-extension://'
 
@@ -47,11 +48,14 @@ function listen(server: http.Server, port: number): Promise<boolean> {
   })
 }
 
-export async function startDaemon(opts: { home: string; basePort?: number; now?: () => Date; heartbeatMs?: number }): Promise<DaemonHandle> {
+export async function startDaemon(opts: {
+  home: string; basePort?: number; now?: () => Date; heartbeatMs?: number; authTimeoutMs?: number
+}): Promise<DaemonHandle> {
   const { home } = opts
   const basePort = opts.basePort ?? 47621
   const now = opts.now ?? (() => new Date())
   const heartbeatMs = opts.heartbeatMs ?? 20_000
+  const authTimeoutMs = opts.authTimeoutMs ?? AUTH_TIMEOUT_MS
   fs.mkdirSync(home, { recursive: true, mode: 0o700 })
   fs.chmodSync(home, 0o700)
 
@@ -61,6 +65,7 @@ export async function startDaemon(opts: { home: string; basePort?: number; now?:
   const daemonFile = path.join(home, 'daemon.json')
 
   let ext: WebSocket | null = null
+  const unauthedExt = new Set<WebSocket>()
   const sockets = new Set<WebSocket>()
   const send = (ws: WebSocket, m: DaemonToExt | object) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m))
@@ -91,13 +96,15 @@ export async function startDaemon(opts: { home: string; basePort?: number; now?:
     let authed = false
     let busy = false
     let heartbeat: NodeJS.Timeout | null = null
-    const authTimer = setTimeout(() => { if (!authed) ws.close(4001, 'auth timeout') }, AUTH_TIMEOUT_MS)
+    unauthedExt.add(ws)
+    const authTimer = setTimeout(() => { if (!authed) ws.close(4001, 'auth timeout') }, authTimeoutMs)
     const fail = (code: 'bad_key' | 'bad_code' | 'bad_request', message: string) => {
       send(ws, { type: 'error', code, message })
       ws.close(4003, code)
     }
 
     ws.on('close', () => {
+      unauthedExt.delete(ws)
       clearTimeout(authTimer)
       if (heartbeat) clearInterval(heartbeat)
       if (ext === ws) ext = null
@@ -115,14 +122,29 @@ export async function startDaemon(opts: { home: string; basePort?: number; now?:
         return
       }
 
-      if (authed) { await handleExtAction(ws, parsed); return }
+      if (authed) {
+        try {
+          await handleExtAction(ws, parsed)
+        } catch (e) {
+          process.stderr.write(`crier: extension ${parsed.type} failed: ${(e as Error).message}\n`)
+          send(ws, { type: 'error', code: 'bad_request', message: 'internal error' })
+        }
+        return
+      }
       if (busy) return
       busy = true
       try {
         if (parsed.type === 'pair') {
           const host = origin.slice(EXT_PREFIX.length)
           if (parsed.extensionId !== host || !EXTENSION_ID_RE.test(host)) { fail('bad_request', 'extensionId does not match origin'); return }
-          const key = await pairing.redeem(parsed.code, parsed.extensionId)
+          let key: string | null
+          try {
+            key = await pairing.redeem(parsed.code, parsed.extensionId)
+          } catch (e) {
+            process.stderr.write(`crier: could not save pairing: ${(e as Error).message}\n`)
+            fail('bad_request', 'pairing could not be saved')
+            return
+          }
           if (!key) { fail('bad_code', 'pairing code is wrong or expired'); return }
           if (ext) ext.close(4002, 'repaired')
           send(ws, { type: 'paired', key })
@@ -132,6 +154,7 @@ export async function startDaemon(opts: { home: string; basePort?: number; now?:
         if (parsed.type === 'hello') {
           if (!pairing.verify(parsed.key, origin)) { fail('bad_key', 'key rejected'); return }
           authed = true
+          unauthedExt.delete(ws)
           clearTimeout(authTimer)
           if (ext && ext !== ws) ext.close(4000, 'replaced')
           ext = ws
@@ -159,7 +182,13 @@ export async function startDaemon(opts: { home: string; basePort?: number; now?:
       }
       case 'list': return store.list(Statuses.parse(p.statuses) as TaskStatus[] | undefined)
       case 'results': return store.resultsSince(z.string().optional().parse(p.since))
-      case 'cancel': return store.transition(z.string().parse(p.id), 'cancelled')
+      case 'cancel': {
+        const id = z.string().parse(p.id)
+        const r = await store.transition(id, 'cancelled')
+        if (r.ok) return { id, status: r.status }
+        if (r.error === 'write_failed') throw new Error(`could not save; task status is ${r.status}`)
+        throw new Error(r.status === null ? `unknown task ${id}` : `cannot cancel task in status ${r.status}`)
+      }
       case 'status': return {
         extensionConnected: ext !== null,
         paired: pairing.paired,
@@ -204,6 +233,17 @@ export async function startDaemon(opts: { home: string; basePort?: number; now?:
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD })
   const server = http.createServer((_req, res) => { res.writeHead(404).end() })
 
+  wss.on('error', (e) => process.stderr.write(`crier: websocket server error: ${e.message}\n`))
+  // Protocol errors (oversize/invalid frames) must never become uncaught exceptions.
+  const track = (ws: WebSocket, kind: string) => {
+    sockets.add(ws)
+    ws.on('error', (e) => {
+      process.stderr.write(`crier: ${kind} connection error: ${e.message}\n`)
+      ws.terminate()
+    })
+    ws.on('close', () => sockets.delete(ws))
+  }
+
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => socket.destroy())
     let pathname: string
@@ -214,13 +254,14 @@ export async function startDaemon(opts: { home: string; basePort?: number; now?:
       const auth = req.headers.authorization ?? ''
       const m = /^Bearer (\S+)$/.exec(auth)
       if (!m || !tokenMatches(m[1], localToken)) return reject(socket, 401, 'Unauthorized')
-      wss.handleUpgrade(req, socket, head, (ws) => { sockets.add(ws); ws.on('close', () => sockets.delete(ws)); onAgentConnection(ws) })
+      wss.handleUpgrade(req, socket, head, (ws) => { track(ws, 'agent'); onAgentConnection(ws) })
       return
     }
     if (pathname === '/ext') {
       if (!origin || !origin.startsWith(EXT_PREFIX)) return reject(socket, 403, 'Forbidden')
       if (pairing.paired && origin !== `${EXT_PREFIX}${pairing.extensionId}`) return reject(socket, 403, 'Forbidden')
-      wss.handleUpgrade(req, socket, head, (ws) => { sockets.add(ws); ws.on('close', () => sockets.delete(ws)); onExtConnection(ws, origin) })
+      if (unauthedExt.size >= MAX_UNAUTHED_EXT) return reject(socket, 503, 'Service Unavailable')
+      wss.handleUpgrade(req, socket, head, (ws) => { track(ws, 'ext'); onExtConnection(ws, origin) })
       return
     }
     reject(socket, 404, 'Not Found')
@@ -235,6 +276,7 @@ export async function startDaemon(opts: { home: string; basePort?: number; now?:
     throw new Error(`no free port in ${basePort}..${basePort + PORT_TRIES - 1}`)
   }
 
+  server.on('error', (e) => process.stderr.write(`crier: http server error: ${e.message}\n`))
   await writeJsonAtomic(daemonFile, { port, pid: process.pid, protocolVersion: PROTOCOL_VERSION, localToken }, 0o600)
   const sweeper = setInterval(() => { void store.sweep() }, SWEEP_MS)
   sweeper.unref()

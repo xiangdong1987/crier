@@ -29,8 +29,11 @@ afterEach(async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-async function start(extra: { basePort?: number; heartbeatMs?: number } = {}) {
-  daemon = await startDaemon({ home, basePort: extra.basePort ?? basePort(), now: () => new Date(clock), heartbeatMs: extra.heartbeatMs ?? 60_000 })
+async function start(extra: { basePort?: number; heartbeatMs?: number; authTimeoutMs?: number } = {}) {
+  daemon = await startDaemon({
+    home, basePort: extra.basePort ?? basePort(), now: () => new Date(clock),
+    heartbeatMs: extra.heartbeatMs ?? 60_000, authTimeoutMs: extra.authTimeoutMs,
+  })
   return daemon
 }
 
@@ -234,7 +237,9 @@ describe('task flow', () => {
     expect(await e.next('ack')).toEqual({ type: 'ack', id: t1.id, status: 'pending' })
     e.send({ type: 'skip', id: t1.id, reason: 'meh' })
     expect(await e.next('ack')).toEqual({ type: 'ack', id: t1.id, status: 'skipped' })
-    expect((await call(a, 'cancel', { id: t2.id })).result).toMatchObject({ ok: true, status: 'cancelled' })
+    expect((await call(a, 'cancel', { id: t2.id })).result).toEqual({ id: t2.id, status: 'cancelled' })
+    expect((await call(a, 'cancel', { id: t2.id })).error.message).toContain('cancelled')
+    expect((await call(a, 'cancel', { id: 'missing' })).error.message).toContain('unknown task')
     expect((await call(a, 'list', { statuses: ['skipped'] })).result).toEqual([expect.objectContaining({ id: t1.id, finalBody: 'changed', skipReason: 'meh' })])
     expect((await call(a, 'nope')).error.message).toBeTruthy()
   })
@@ -255,5 +260,62 @@ describe('task flow', () => {
     await d.close()
     expect(fs.existsSync(path.join(home, 'daemon.json'))).toBe(false)
     daemon = null
+  })
+})
+
+// Reserved opcode 0x3, masked, zero length: a protocol error on the server side.
+const BAD_FRAME = Buffer.from([0x83, 0x80, 0, 0, 0, 0])
+
+async function stillAlive() {
+  const a = await agent()
+  expect((await call(a, 'status')).result.protocolVersion).toBe(PROTOCOL_VERSION)
+}
+
+describe('robustness', () => {
+  it('survives oversize and invalid frames on /agent', async () => {
+    await start()
+    const a1 = await agent()
+    a1.ws.send('x'.repeat(300 * 1024))
+    await a1.closed
+    const a2 = await agent()
+    ;(a2.ws as any)._socket.write(BAD_FRAME)
+    await a2.closed
+    await stillAlive()
+  })
+
+  it('survives oversize and invalid frames on unauthenticated /ext', async () => {
+    await start()
+    const e1 = await ext()
+    e1.ws.send('x'.repeat(300 * 1024))
+    await e1.closed
+    const e2 = await ext()
+    ;(e2.ws as any)._socket.write(BAD_FRAME)
+    await e2.closed
+    await stillAlive()
+  })
+
+  it('pairing write failure answers bad_request without crashing', async () => {
+    fs.mkdirSync(path.join(home, 'pairing.json', 'blocker'), { recursive: true })
+    await start()
+    const a = await agent()
+    const { result } = await call(a, 'pairCode')
+    const e = await ext()
+    e.send({ type: 'pair', code: result.code, extensionId: EXT })
+    expect(await e.next()).toEqual({ type: 'error', code: 'bad_request', message: 'pairing could not be saved' })
+    await e.closed
+    await stillAlive()
+  })
+
+  it('closes a silent /ext connection after authTimeoutMs', async () => {
+    await start({ authTimeoutMs: 50 })
+    const e = await ext()
+    expect(await e.closed).toBe(4001)
+  })
+
+  it('caps concurrent unauthenticated /ext connections', async () => {
+    await start()
+    for (let i = 0; i < 8; i++) await ext()
+    await expect(ext()).rejects.toThrow(/rejected 503/)
+    await stillAlive()
   })
 })
