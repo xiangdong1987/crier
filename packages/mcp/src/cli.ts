@@ -5,7 +5,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import pkg from '../package.json' with { type: 'json' }
 import { crierHome } from './paths.ts'
 import { startDaemon } from './daemon.ts'
-import { ensureDaemon, findDaemon } from './launcher.ts'
+import { daemonConnection, ensureDaemon, findDaemon } from './launcher.ts'
 import { createAgentClient, type AgentClient } from './agentClient.ts'
 import { registerTools } from './tools.ts'
 
@@ -17,27 +17,6 @@ const USAGE = `Usage: crier-mcp [command]
   unpair        Forget the paired extension
   status        Show daemon and extension status
 `
-
-/** Connects on first use and reconnects (starting the daemon if needed) after the connection drops. */
-function daemonConnection(home: string): AgentClient {
-  let client: AgentClient | null = null
-  const get = async () => {
-    if (client && !client.isClosed()) return client
-    client?.close()
-    const { port, localToken } = await ensureDaemon(home)
-    client = createAgentClient(port, localToken)
-    return client
-  }
-  return {
-    async call(method, params) {
-      let c: AgentClient
-      try { c = await get() } catch (e) { throw new Error(`crier daemon is not available: ${(e as Error).message}`) }
-      return c.call(method, params)
-    },
-    close: () => client?.close(),
-    isClosed: () => false,
-  }
-}
 
 async function serveStdio() {
   const home = crierHome()
@@ -53,7 +32,15 @@ async function serveStdio() {
 }
 
 async function runDaemon() {
-  const basePort = process.env.CRIER_PORT ? Number(process.env.CRIER_PORT) : undefined
+  // CRIER_PORT overrides the default base port; meant for tests and development only.
+  let basePort: number | undefined
+  if (process.env.CRIER_PORT !== undefined) {
+    basePort = Number(process.env.CRIER_PORT)
+    if (!Number.isInteger(basePort) || basePort < 1024 || basePort > 65525) {
+      process.stderr.write(`crier: CRIER_PORT must be an integer from 1024 to 65525, got ${JSON.stringify(process.env.CRIER_PORT)}\n`)
+      process.exit(2)
+    }
+  }
   const d = await startDaemon({ home: crierHome(), basePort })
   for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { void d.close() })
   process.stderr.write(`crier: daemon listening on 127.0.0.1:${d.port}\n`)

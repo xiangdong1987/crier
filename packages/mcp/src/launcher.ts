@@ -4,7 +4,7 @@ import path from 'node:path'
 import { spawn as spawnChild } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { PROTOCOL_VERSION } from '@crier/protocol'
-import { createAgentClient } from './agentClient.ts'
+import { createAgentClient, type AgentClient } from './agentClient.ts'
 
 export interface DaemonInfo { port: number; localToken: string }
 interface Found extends DaemonInfo { protocolVersion: unknown; status: Record<string, unknown> }
@@ -12,8 +12,10 @@ interface Found extends DaemonInfo { protocolVersion: unknown; status: Record<st
 const PROBE_TIMEOUT_MS = 2000
 const SPAWN_READY_MS = 5000
 const OLD_EXIT_MS = 3000
-const LOCK_STALE_MS = 10_000
-const OVERALL_MS = 20_000
+// Must exceed the lock holder's worst case (probe + old-daemon shutdown + spawn wait, ~15 s).
+const LOCK_STALE_MS = 30_000
+// Must exceed LOCK_STALE_MS so a waiter can take over from a holder that died.
+const OVERALL_MS = 45_000
 const POLL_MS = 100
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -71,15 +73,22 @@ async function tryLock(home: string): Promise<(() => Promise<void>) | null> {
   return null
 }
 
+const daemonLog = (home: string) => path.join(home, 'daemon.log')
 const CLI_PATH = fileURLToPath(new URL('./cli.js', import.meta.url))
 
 /** Start `crier-mcp daemon` as a detached process that outlives this one. */
 export async function spawnDetachedDaemon(home: string): Promise<void> {
-  const child = spawnChild(process.execPath, [CLI_PATH, 'daemon'], {
-    detached: true, stdio: 'ignore', env: { ...process.env, CRIER_HOME: home },
-  })
-  child.on('error', (e) => process.stderr.write(`crier: could not start daemon: ${e.message}\n`))
-  child.unref()
+  const log = fs.openSync(daemonLog(home), 'a', 0o600)
+  try {
+    fs.fchmodSync(log, 0o600)
+    const child = spawnChild(process.execPath, [CLI_PATH, 'daemon'], {
+      detached: true, stdio: ['ignore', log, log], env: { ...process.env, CRIER_HOME: home },
+    })
+    child.on('error', (e) => process.stderr.write(`crier: could not start daemon: ${e.message}\n`))
+    child.unref()
+  } finally {
+    fs.closeSync(log)
+  }
 }
 
 /**
@@ -107,12 +116,50 @@ export async function ensureDaemon(home: string, opts: { spawn?: (home: string) 
           if (d && d.protocolVersion === PROTOCOL_VERSION) return { port: d.port, localToken: d.localToken }
           await sleep(POLL_MS)
         }
-        throw new Error(`crier daemon did not start within ${SPAWN_READY_MS / 1000} s`)
+        throw new Error(`crier daemon did not start within ${SPAWN_READY_MS / 1000} s (see ${daemonLog(home)})`)
       } finally {
         await release()
       }
     }
     if (Date.now() > deadline) throw new Error('timed out waiting for another process to start the crier daemon')
     await sleep(POLL_MS)
+  }
+}
+
+/**
+ * A long-lived AgentClient for the stdio server: connects on first use, and after the connection
+ * breaks (daemon restarted, call timed out) closes it and connects again on the next call,
+ * starting the daemon if needed. Concurrent callers share one connection attempt.
+ */
+export function daemonConnection(
+  home: string,
+  opts: { ensure?: (home: string) => Promise<DaemonInfo>; timeoutMs?: number } = {},
+): AgentClient {
+  const ensure = opts.ensure ?? ((h: string) => ensureDaemon(h))
+  let client: AgentClient | null = null
+  let connecting: Promise<AgentClient> | null = null
+  const get = (): Promise<AgentClient> => {
+    if (client && !client.isClosed()) return Promise.resolve(client)
+    connecting ??= (async () => {
+      try {
+        client?.close()
+        client = null
+        const { port, localToken } = await ensure(home)
+        client = createAgentClient(port, localToken, opts.timeoutMs)
+        return client
+      } finally {
+        connecting = null
+      }
+    })()
+    return connecting
+  }
+  return {
+    async call(method, params) {
+      let c: AgentClient
+      try { c = await get() } catch (e) { throw new Error(`crier daemon is not available: ${(e as Error).message}`) }
+      return c.call(method, params)
+    },
+    close: () => client?.close(),
+    isClosed: () => false,
   }
 }

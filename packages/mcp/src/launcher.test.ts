@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WebSocketServer } from 'ws'
 import { PROTOCOL_VERSION } from '@crier/protocol'
 import { startDaemon, type DaemonHandle } from './daemon.ts'
-import { ensureDaemon, findDaemon } from './launcher.ts'
+import { daemonConnection, ensureDaemon, findDaemon } from './launcher.ts'
 import { createAgentClient } from './agentClient.ts'
 
 let home: string
@@ -118,5 +118,61 @@ describe('createAgentClient', () => {
     await expect(c.call('status')).rejects.toThrow()
     expect(c.isClosed()).toBe(true)
     c.close()
+  })
+})
+
+describe('daemonConnection', () => {
+  const conns: { close(): void }[] = []
+  afterEach(() => { for (const c of conns.splice(0)) c.close() })
+
+  function counted(ensure: (h: string) => Promise<{ port: number; localToken: string }>) {
+    const calls: string[] = []
+    return { calls, ensure: (h: string) => { calls.push(h); return ensure(h) } }
+  }
+
+  it('shares one connection attempt between concurrent first calls', async () => {
+    const { spawn, calls: spawns } = inProcessSpawn(150)
+    const { ensure, calls } = counted((h) => ensureDaemon(h, { spawn }))
+    const conn = daemonConnection(home, { ensure })
+    conns.push(conn)
+    const [a, b] = await Promise.all([conn.call('status'), conn.call('status')])
+    expect(a).toMatchObject({ protocolVersion: PROTOCOL_VERSION })
+    expect(b).toEqual(a)
+    expect(calls).toHaveLength(1)
+    expect(spawns).toHaveLength(1)
+  })
+
+  it('respawns and reconnects after the daemon shuts down', async () => {
+    const { spawn, calls: spawns } = inProcessSpawn()
+    const conn = daemonConnection(home, { ensure: (h) => ensureDaemon(h, { spawn }) })
+    conns.push(conn)
+    await conn.call('status')
+    await conn.call('shutdown')
+    await daemons[0].closed
+    await new Promise((r) => setTimeout(r, 50)) // let the client see the socket close
+    expect(await conn.call('status')).toMatchObject({ protocolVersion: PROTOCOL_VERSION })
+    expect(spawns).toHaveLength(2)
+  })
+
+  it('treats a daemon that never answers as broken and reconnects on the next call', async () => {
+    const port = basePort()
+    const silent = new WebSocketServer({ host: '127.0.0.1', port })
+    fakes.push(silent)
+    await new Promise((r) => silent.once('listening', r))
+    const real = await startDaemon({ home, basePort: basePort() })
+    daemons.push(real)
+    const targets = [{ port, localToken: 'x' }, { port: real.port, localToken: real.localToken }]
+    const { ensure, calls } = counted(async () => targets[Math.min(calls.length - 1, 1)])
+    const conn = daemonConnection(home, { ensure, timeoutMs: 200 })
+    conns.push(conn)
+    await expect(conn.call('status')).rejects.toThrow(/did not answer status/)
+    expect(await conn.call('status')).toMatchObject({ protocolVersion: PROTOCOL_VERSION })
+    expect(calls).toHaveLength(2)
+  })
+
+  it('reports a clear error when the daemon cannot be started', async () => {
+    const conn = daemonConnection(home, { ensure: async () => { throw new Error('boom') } })
+    conns.push(conn)
+    await expect(conn.call('status')).rejects.toThrow(/crier daemon is not available: boom/)
   })
 })

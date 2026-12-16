@@ -49,7 +49,17 @@ describe('crier-mcp CLI', () => {
     expect(r.status).toBe(0)
     expect(r.stdout).toMatch(/Pairing code: \d{6} \(expires in 10 minutes\)/)
     expect(fs.existsSync(path.join(home, 'daemon.json'))).toBe(true)
+    const log = path.join(home, 'daemon.log')
+    expect(fs.statSync(log).mode & 0o777).toBe(0o600)
+    expect(fs.readFileSync(log, 'utf8')).toMatch(/daemon listening on 127\.0\.0\.1:\d+/)
   }, 30_000)
+
+  it('daemon rejects an invalid CRIER_PORT', () => {
+    env.CRIER_PORT = '80'
+    const r = run('daemon')
+    expect(r.status).toBe(2)
+    expect(r.stderr).toMatch(/CRIER_PORT must be an integer from 1024 to 65525/)
+  })
 
   it('status reports a running daemon', () => {
     expect(run('status').stdout).toMatch(/not running/i)

@@ -46,7 +46,10 @@ export function createAgentClient(port: number, localToken: string, timeoutMs = 
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           pending.delete(id)
-          reject(new Error(`crier daemon did not answer ${method} within ${timeoutMs} ms`))
+          // A daemon that stops answering is treated as broken, so callers reconnect.
+          failure ??= new Error(`crier daemon did not answer ${method} within ${timeoutMs} ms`)
+          reject(failure)
+          ws.terminate()
         }, timeoutMs)
         pending.set(id, { resolve, reject, timer })
         ws.send(JSON.stringify({ id, method, params: params ?? {} }))
