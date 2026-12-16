@@ -16,7 +16,7 @@ type PushResult = { ok: true; id: string; duplicate: boolean } | { ok: false; re
 type Patch = Partial<Pick<StoredTask, 'postedUrl' | 'finalBody' | 'finalTitle' | 'skipReason'>>
 
 export class TaskStore {
-  private tasks: StoredTask[]
+  private committed: StoredTask[]
   private chain: Promise<void> = Promise.resolve()
   private listeners = new Set<() => void>()
 
@@ -26,7 +26,7 @@ export class TaskStore {
     tasks: StoredTask[],
     private write: Writer,
   ) {
-    this.tasks = tasks
+    this.committed = tasks
   }
 
   static async open(file: string, now: () => Date, write: Writer = writeJsonAtomic): Promise<TaskStore> {
@@ -56,123 +56,140 @@ export class TaskStore {
     return new TaskStore(file, now, tasks, write)
   }
 
-  /** Queue a write of the current state; resolves true if it landed. Listeners fire only on success. */
-  private persist(): Promise<boolean> {
-    const run = async (): Promise<boolean> => {
+  /**
+   * One serial job per mutation: clone committed, apply to the clone, write it,
+   * and only then publish it as the new committed state. A failed write discards the clone.
+   */
+  private enqueue<T>(
+    mutate: (draft: StoredTask[]) => { result: T; changed: boolean },
+    onWriteFailed: (result: T) => T,
+  ): Promise<T> {
+    const job = async (): Promise<T> => {
+      const draft = this.committed.map((t) => ({ ...t }))
+      const { result, changed } = mutate(draft)
+      if (!changed) return result
       try {
-        await this.write(this.file, { version: 1, tasks: this.tasks })
+        await this.write(this.file, { version: 1, tasks: draft })
       } catch (e) {
         process.stderr.write(`crier: failed to write tasks: ${(e as Error).message}\n`)
-        return false
+        return onWriteFailed(result)
       }
+      this.committed = draft
       for (const fn of [...this.listeners]) {
         try { fn() } catch (e) { process.stderr.write(`crier: onChange listener failed: ${(e as Error).message}\n`) }
       }
-      return true
+      return result
     }
-    const p = this.chain.then(run)
-    this.chain = p.then(() => undefined)
+    const p = this.chain.then(job)
+    this.chain = p.then(() => undefined, () => undefined)
     return p
   }
 
-  /** Resolves when all queued writes have landed. */
+  /** Resolves when all queued mutations have settled. */
   flush(): Promise<void> {
     return this.chain
   }
 
-  async push(inputs: unknown[], agent: string): Promise<PushResult[]> {
-    const results: PushResult[] = []
-    const inserted: Array<{ idx: number; task: StoredTask }> = []
-    inputs.forEach((raw, i) => {
-      if (i >= MAX_PUSH) {
-        results.push({ ok: false, reason: `Too many tasks in one call (max ${MAX_PUSH})` })
-        return
-      }
-      const v = validateTaskInput(raw)
-      if (!v.ok) { results.push({ ok: false, reason: v.reason }); return }
-      const ext = v.task.externalId
-      const dup = ext ? this.tasks.find((t) => t.externalId === ext) : undefined
-      if (dup) { results.push({ ok: true, id: dup.id, duplicate: true }); return }
-      const task = normalizeTaskInput(v.task, this.now(), agent, crypto.randomUUID())
-      this.tasks.push(task)
-      inserted.push({ idx: results.length, task })
-      results.push({ ok: true, id: task.id, duplicate: false })
-    })
-    if (inserted.length && !(await this.persist())) {
-      const gone = new Set(inserted.map((x) => x.task))
-      this.tasks = this.tasks.filter((t) => !gone.has(t))
-      for (const x of inserted) results[x.idx] = { ok: false, reason: 'Could not save task' }
-    }
-    return results
+  push(inputs: unknown[], agent: string): Promise<PushResult[]> {
+    return this.enqueue<PushResult[]>(
+      (draft) => {
+        const results: PushResult[] = []
+        let changed = false
+        inputs.forEach((raw, i) => {
+          if (i >= MAX_PUSH) {
+            results.push({ ok: false, reason: `Too many tasks in one call (max ${MAX_PUSH})` })
+            return
+          }
+          const v = validateTaskInput(raw)
+          if (!v.ok) { results.push({ ok: false, reason: v.reason }); return }
+          const ext = v.task.externalId
+          const dup = ext ? draft.find((t) => t.externalId === ext) : undefined
+          if (dup) { results.push({ ok: true, id: dup.id, duplicate: true }); return }
+          const task = normalizeTaskInput(v.task, this.now(), agent, crypto.randomUUID())
+          draft.push(task)
+          changed = true
+          results.push({ ok: true, id: task.id, duplicate: false })
+        })
+        return { result: results, changed }
+      },
+      (results) => results.map((r) => (r.ok ? { ok: false as const, reason: 'Could not save task' } : r)),
+    )
   }
 
   list(statuses?: TaskStatus[]): StoredTask[] {
-    return this.tasks.filter((t) => !statuses || statuses.includes(t.status))
+    return this.committed.filter((t) => !statuses || statuses.includes(t.status))
   }
 
   resultsSince(iso?: string): TaskResult[] {
-    return this.tasks.filter((t) => !iso || t.updatedAt > iso).map(toResult)
+    return this.committed.filter((t) => !iso || t.updatedAt > iso).map(toResult)
   }
 
-  async transition(id: string, to: TaskStatus, patch: Patch = {}): Promise<MutResult> {
-    const t = this.tasks.find((x) => x.id === id)
-    if (!t) return { ok: false, status: null }
-    if (!canTransition(t.status, to)) return { ok: false, status: t.status }
-    const prev = { ...t }
-    const at = this.now().toISOString()
-    t.status = to
-    t.updatedAt = at
-    if (to === 'posted') {
-      t.postedUrl = patch.postedUrl ?? null
-      t.postedAt = at
-    }
-    if (to === 'skipped') t.skipReason = patch.skipReason ?? null
-    if (patch.finalBody !== undefined) t.finalBody = patch.finalBody
-    if (patch.finalTitle !== undefined) t.finalTitle = patch.finalTitle
-    if (!(await this.persist())) {
-      Object.assign(t, prev)
-      return { ok: false, status: prev.status, error: 'write_failed' }
-    }
-    return { ok: true, status: to }
-  }
-
-  async edit(id: string, body: string, title?: string | null): Promise<MutResult> {
-    const t = this.tasks.find((x) => x.id === id)
-    if (!t) return { ok: false, status: null }
-    if (t.status !== 'pending' && t.status !== 'opened') return { ok: false, status: t.status }
-    const prev = { ...t }
-    t.body = body
-    t.finalBody = body
-    if (title !== undefined && title !== null) {
-      t.title = title
-      t.finalTitle = title
-    }
-    t.updatedAt = this.now().toISOString()
-    if (!(await this.persist())) {
-      Object.assign(t, prev)
-      return { ok: false, status: prev.status, error: 'write_failed' }
-    }
-    return { ok: true, status: t.status }
-  }
-
-  sweep(): number {
-    const now = this.now()
-    const at = now.toISOString()
-    let n = 0
-    for (const t of this.tasks) {
-      if ((t.status === 'pending' || t.status === 'opened') && new Date(t.expiresAt) <= now) {
-        t.status = 'expired'
+  transition(id: string, to: TaskStatus, patch: Patch = {}): Promise<MutResult> {
+    let prev: TaskStatus | null = null
+    return this.enqueue<MutResult>(
+      (draft) => {
+        const t = draft.find((x) => x.id === id)
+        if (!t) return { result: { ok: false, status: null }, changed: false }
+        if (!canTransition(t.status, to)) return { result: { ok: false, status: t.status }, changed: false }
+        prev = t.status
+        const at = this.now().toISOString()
+        t.status = to
         t.updatedAt = at
-        n++
-      }
-    }
-    const before = this.tasks.length
-    this.tasks = this.tasks.filter(
-      (t) => !(TERMINAL.includes(t.status) && now.getTime() - new Date(t.updatedAt).getTime() > RETENTION_MS),
+        if (to === 'posted') {
+          t.postedUrl = patch.postedUrl ?? null
+          t.postedAt = at
+        }
+        if (to === 'skipped') t.skipReason = patch.skipReason ?? null
+        if (patch.finalBody !== undefined) t.finalBody = patch.finalBody
+        if (patch.finalTitle !== undefined) t.finalTitle = patch.finalTitle
+        return { result: { ok: true, status: to }, changed: true }
+      },
+      () => ({ ok: false, status: prev, error: 'write_failed' }),
     )
-    n += before - this.tasks.length
-    if (n > 0) void this.persist()  // fire-and-forget; failures are logged
-    return n
+  }
+
+  edit(id: string, body: string, title?: string | null): Promise<MutResult> {
+    return this.enqueue<MutResult>(
+      (draft) => {
+        const t = draft.find((x) => x.id === id)
+        if (!t) return { result: { ok: false, status: null }, changed: false }
+        if (t.status !== 'pending' && t.status !== 'opened') return { result: { ok: false, status: t.status }, changed: false }
+        t.body = body
+        t.finalBody = body
+        if (title !== undefined && title !== null) {
+          t.title = title
+          t.finalTitle = title
+        }
+        t.updatedAt = this.now().toISOString()
+        return { result: { ok: true, status: t.status }, changed: true }
+      },
+      (r) => ({ ok: false, status: r.status, error: 'write_failed' }),
+    )
+  }
+
+  /** Expire overdue tasks and purge old terminal ones. Failures are logged; returns 0 if nothing was saved. */
+  sweep(): Promise<number> {
+    return this.enqueue<number>(
+      (draft) => {
+        const now = this.now()
+        const at = now.toISOString()
+        let n = 0
+        for (const t of draft) {
+          if ((t.status === 'pending' || t.status === 'opened') && new Date(t.expiresAt) <= now) {
+            t.status = 'expired'
+            t.updatedAt = at
+            n++
+          }
+        }
+        const keep = draft.filter(
+          (t) => !(TERMINAL.includes(t.status) && now.getTime() - new Date(t.updatedAt).getTime() > RETENTION_MS),
+        )
+        n += draft.length - keep.length
+        draft.splice(0, draft.length, ...keep)
+        return { result: n, changed: n > 0 }
+      },
+      () => 0,
+    )
   }
 
   onChange(fn: () => void): () => void {

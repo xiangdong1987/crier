@@ -135,10 +135,10 @@ describe('TaskStore', () => {
     const [t1, t2] = s.list()
     await s.transition(t2.id, 'skipped')
     clock = new Date('2026-01-04T00:00:00Z')
-    expect(s.sweep()).toBe(1)
+    expect(await s.sweep()).toBe(1)
     expect(s.list().find((t) => t.id === t1.id)!.status).toBe('expired')
     clock = new Date('2026-02-10T00:00:00Z')
-    expect(s.sweep()).toBe(2)
+    expect(await s.sweep()).toBe(2)
     expect(s.list()).toHaveLength(0)
   })
 
@@ -198,6 +198,57 @@ describe('TaskStore', () => {
     expect(s.list()).toHaveLength(0)
     fail = false
     expect((await s.push([reply()], 'a'))[0].ok).toBe(true)
+  })
+
+  // writer that fails for the Nth call (1-based) in a list
+  const flaky = (failOn: number[]) => {
+    let n = 0
+    return async (f: string, d: unknown) => { n++; if (failOn.includes(n)) throw new Error('boom'); return writeJsonAtomic(f, d) }
+  }
+
+  it('concurrent edits: first write fails, second edit survives in memory and on disk', async () => {
+    const seed = await openStore()
+    const [r] = await seed.push([reply()], 'a') as any
+    await seed.flush()
+    const s = await TaskStore.open(file, now, flaky([1]))
+    open.push(s)
+    const [e1, e2] = await Promise.all([s.edit(r.id, 'x'), s.edit(r.id, 'y')])
+    expect(e1).toMatchObject({ ok: false, error: 'write_failed' })
+    expect(e2.ok).toBe(true)
+    expect(s.list()[0].body).toBe('y')
+    expect((await TaskStore.open(file, now)).list()[0].body).toBe('y')
+  })
+
+  it('concurrent pending->opened (fails) then opened->posted is rejected; disk stays pending', async () => {
+    const seed = await openStore()
+    const [r] = await seed.push([reply()], 'a') as any
+    await seed.flush()
+    const s = await TaskStore.open(file, now, flaky([1]))
+    open.push(s)
+    const [t1, t2] = await Promise.all([s.transition(r.id, 'opened'), s.transition(r.id, 'posted')])
+    expect(t1).toMatchObject({ ok: false, error: 'write_failed' })
+    expect(t2).toEqual({ ok: false, status: 'pending' })
+    expect(s.list()[0].status).toBe('pending')
+    expect((await TaskStore.open(file, now)).list()[0].status).toBe('pending')
+  })
+
+  it('write A succeeds then B fails: reopen shows A only', async () => {
+    const s = await TaskStore.open(file, now, flaky([2]))
+    open.push(s)
+    const [pa, pb] = await Promise.all([s.push([reply()], 'a'), s.push([reply()], 'a')])
+    expect(pa[0].ok).toBe(true)
+    expect(pb[0]).toEqual({ ok: false, reason: 'Could not save task' })
+    expect(s.list()).toHaveLength(1)
+    expect((await TaskStore.open(file, now)).list()).toHaveLength(1)
+  })
+
+  it('duplicate externalId within one batch points at the first task', async () => {
+    const s = await openStore()
+    const res = await s.push([reply({ externalId: 'd' }), reply({ externalId: 'd' })], 'a') as any
+    expect(res[0]).toMatchObject({ ok: true, duplicate: false })
+    expect(res[1]).toMatchObject({ ok: true, duplicate: true, id: res[0].id })
+    const s2 = await TaskStore.open(file, now)
+    expect(s2.list().map((t) => t.id)).toEqual([res[0].id])
   })
 
   it('detects duplicate externalId after reopen', async () => {
