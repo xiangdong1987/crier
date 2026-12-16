@@ -1,0 +1,29 @@
+import type { Task } from '../../core/task'
+import { fillField } from '../dom'
+import type { FillResult, PlatformAdapter } from '../types'
+import { XHS_SELECTORS as SEL } from './selectors'
+
+export const xiaohongshuAdapter: PlatformAdapter = {
+  matches(url) {
+    try {
+      const host = new URL(url).hostname
+      return host === 'xiaohongshu.com' || host.endsWith('.xiaohongshu.com')
+    } catch {
+      return false
+    }
+  },
+  buildTarget: () => 'https://creator.xiaohongshu.com/publish/publish',
+
+  async fill(task: Task, doc: Document): Promise<FillResult> {
+    const body = doc.querySelector<HTMLElement>(SEL.bodyEditor)
+    const title = doc.querySelector<HTMLElement>(SEL.titleInput)
+    if (!body && !title) return { filled: false, missingTitle: false }
+    const missingTitle = task.title === null
+    if (title && task.title !== null) fillField(title, task.title)
+    if (body) fillField(body, task.body)
+    return { filled: true, missingTitle }
+  },
+
+  baselineLinks: () => new Set(),
+  detectPublished: () => null,
+}

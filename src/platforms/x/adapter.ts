@@ -1,5 +1,6 @@
 import type { Task } from '../../core/task'
 import type { FillResult, PlatformAdapter } from '../types'
+import { setEditableText } from '../dom'
 import { X_SELECTORS } from './selectors'
 
 const INTENT_URL = 'https://twitter.com/intent/tweet'
@@ -29,20 +30,6 @@ function currentUser(doc: Document): string | null {
   const href = doc.querySelector(X_SELECTORS.profileLink)?.getAttribute('href')
   const user = href?.split('/').filter(Boolean)[0]
   return user ?? null
-}
-
-function setEditableText(el: HTMLElement, text: string): void {
-  el.focus()
-  let ok = false
-  try {
-    ok = typeof document.execCommand === 'function' && document.execCommand('insertText', false, text)
-  } catch {
-    ok = false
-  }
-  if (!ok || !el.textContent) {
-    el.textContent = text
-    el.dispatchEvent(new Event('input', { bubbles: true }))
-  }
 }
 
 export const xAdapter: PlatformAdapter = {

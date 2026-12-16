@@ -1,0 +1,19 @@
+import type { Task } from '../../core/task'
+import type { PlatformAdapter } from '../types'
+
+const ORIGINAL_TARGETS: Record<string, string> = {
+  v2ex: 'https://www.v2ex.com/new',
+  hn: 'https://news.ycombinator.com/submit',
+}
+
+/** Channels without automation: open the page; the page script offers copy. */
+export const copyOnlyAdapter: PlatformAdapter = {
+  matches: () => false,
+  buildTarget(task: Task) {
+    if (task.kind === 'reply') return task.sourceUrl ?? ''
+    return ORIGINAL_TARGETS[task.channel] ?? task.sourceUrl ?? ''
+  },
+  fill: async () => ({ filled: false, missingTitle: false }),
+  baselineLinks: () => new Set(),
+  detectPublished: () => null,
+}
