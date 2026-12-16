@@ -19,6 +19,24 @@ export function createTokenStore(area: StorageArea) {
   }
 }
 
+function originOf(url: unknown): string {
+  try {
+    return typeof url === 'string' ? new URL(url).origin : ''
+  } catch {
+    return ''
+  }
+}
+
+type TokenStore = ReturnType<typeof createTokenStore>
+
+/** The token belongs to one backend: drop it when the API or dashboard origin changes (old/new are raw stored settings). */
+export async function clearTokenIfOriginChanged(oldValue: unknown, newValue: unknown, store: TokenStore): Promise<void> {
+  const o = (oldValue ?? {}) as { apiBaseUrl?: unknown; dashboardUrl?: unknown }
+  const n = (newValue ?? {}) as { apiBaseUrl?: unknown; dashboardUrl?: unknown }
+  const dash = (v: typeof o) => originOf(v.dashboardUrl) || originOf(v.apiBaseUrl)
+  if (originOf(o.apiBaseUrl) !== originOf(n.apiBaseUrl) || dash(o) !== dash(n)) await store.clear()
+}
+
 export interface ScriptingApi {
   getRegisteredContentScripts(filter: { ids: string[] }): Promise<{ id: string }[]>
   unregisterContentScripts(filter: { ids: string[] }): Promise<void>

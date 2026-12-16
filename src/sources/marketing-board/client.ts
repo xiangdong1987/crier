@@ -3,6 +3,8 @@ import type { Settings } from '../../core/settings'
 import type { Task } from '../../core/task'
 import { mapPost, type BoardChannel, type BoardPost } from './map'
 
+const TIMEOUT_MS = 20_000
+
 interface Envelope<T> {
   code: number
   data: T
@@ -17,21 +19,30 @@ export function createMarketingBoardSource(settings: Settings, getToken: () => P
     if (!token) throw new AuthError('not signed in')
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
+    // Bounds the whole request including the body read, so a stalled backend cannot block the serial refresh.
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(new DOMException('request timed out', 'TimeoutError')), TIMEOUT_MS)
     let res: Response
-    try {
-      res = await fetch(`${base}${path}`, {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
-      })
-    } catch (e) {
-      throw new NetworkError('network request failed', { cause: e })
-    }
     let env: Partial<Envelope<T>> = {}
     try {
-      env = (await res.json()) as Envelope<T>
-    } catch {
-      // non-JSON body
+      try {
+        res = await fetch(`${base}${path}`, {
+          method,
+          headers,
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: ctrl.signal,
+        })
+      } catch (e) {
+        throw new NetworkError('network request failed', { cause: e })
+      }
+      try {
+        env = (await res.json()) as Envelope<T>
+      } catch (e) {
+        if (ctrl.signal.aborted) throw new NetworkError('network request failed', { cause: e })
+        // non-JSON body
+      }
+    } finally {
+      clearTimeout(timer)
     }
     if (res.status === 401) throw new AuthError(env.message ?? 'unauthorized')
     if (res.status >= 400 && res.status < 500) throw new RejectedError(env.message ?? `HTTP ${res.status}`)

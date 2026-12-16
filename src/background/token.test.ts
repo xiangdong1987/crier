@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { memoryArea } from './testing'
-import { createTokenStore, registerTokenScript, TOKEN_SCRIPT_ID } from './token'
+import { clearTokenIfOriginChanged, createTokenStore, registerTokenScript, TOKEN_SCRIPT_ID } from './token'
 
 describe('token store', () => {
   it('set / get / clear', async () => {
@@ -10,6 +10,28 @@ describe('token store', () => {
     expect(await t.get()).toBe('abc')
     await t.clear()
     expect(await t.get()).toBeNull()
+  })
+})
+
+describe('clearTokenIfOriginChanged', () => {
+  const base = { apiBaseUrl: 'https://api.example.com', dashboardUrl: 'https://board.example.com', product: 'p', pollMinutes: 5 }
+  async function after(oldV: unknown, newV: unknown) {
+    const t = createTokenStore(memoryArea())
+    await t.set('abc')
+    await clearTokenIfOriginChanged(oldV, newV, t)
+    return t.get()
+  }
+  it('clears the token when the API origin changes', async () => {
+    expect(await after(base, { ...base, apiBaseUrl: 'https://other.example.com' })).toBeNull()
+  })
+  it('clears the token when the dashboard origin changes', async () => {
+    expect(await after(base, { ...base, dashboardUrl: 'https://board2.example.com' })).toBeNull()
+  })
+  it('keeps the token when only other fields or paths change', async () => {
+    expect(await after(base, { ...base, apiBaseUrl: 'https://api.example.com/v2/', pollMinutes: 10, product: 'q' })).toBe('abc')
+  })
+  it('clears the token when settings are removed', async () => {
+    expect(await after(base, undefined)).toBeNull()
   })
 })
 

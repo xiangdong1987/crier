@@ -4,7 +4,7 @@ import { createNotificationClickHandler } from '../background/panel'
 import { createSerialRunner } from '../background/serial'
 import { createMessageHandler, type Msg } from '../background/messages'
 import { pollOnce, type PollStore, type Snapshot } from '../background/poller'
-import { createTokenStore, registerTokenScript } from '../background/token'
+import { clearTokenIfOriginChanged, createTokenStore, registerTokenScript } from '../background/token'
 import { loadSettings, originPattern } from '../core/settings'
 import { createMarketingBoardSource } from '../sources/marketing-board/client'
 
@@ -91,7 +91,9 @@ export default defineBackground(() => {
     createNotificationClickHandler(() => lastWindowId, (browser as { sidePanel?: never }).sidePanel),
   )
   browser.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes.settings) void schedule().then(refresh).catch(() => {})
+    if (area !== 'local' || !changes.settings) return
+    const { oldValue, newValue } = changes.settings
+    void clearTokenIfOriginChanged(oldValue, newValue, tokenStore).then(schedule).then(refresh).catch(() => {})
   })
   browser.runtime.onInstalled.addListener(() => void schedule().then(refresh).catch(() => {}))
   browser.runtime.onStartup.addListener(() => void schedule().then(refresh).catch(() => {}))

@@ -89,6 +89,32 @@ describe('marketing board client', () => {
     expect(e.cause).toBe(boom)
   })
 
+  it('every request carries a timeout signal; a timeout -> NetworkError', async () => {
+    const f = vi.fn().mockRejectedValue(new DOMException('signal timed out', 'TimeoutError'))
+    vi.stubGlobal('fetch', f)
+    const e = await createMarketingBoardSource(settings, token).listTasks().catch((x) => x)
+    expect(f.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal)
+    expect(e).toBeInstanceOf(NetworkError)
+  })
+
+  it('a stalled request is aborted after 20 s', async () => {
+    vi.useFakeTimers()
+    try {
+      let seen: AbortSignal | undefined
+      vi.stubGlobal('fetch', vi.fn((_u: string, init: RequestInit) => {
+        seen = init.signal ?? undefined
+        return new Promise(() => {})
+      }))
+      void createMarketingBoardSource(settings, token).listTasks().catch(() => {})
+      await vi.advanceTimersByTimeAsync(19_999)
+      expect(seen?.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(2)
+      expect(seen?.aborted).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('5xx -> plain Error', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(500, { code: 500, data: null, message: 'boom' })))
     const e = await createMarketingBoardSource(settings, token).listTasks().catch((x) => x)
