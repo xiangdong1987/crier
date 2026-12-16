@@ -71,7 +71,7 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
   let connectingGen = -1
   let cancelReconnect: (() => void) | null = null
   let queue: Promise<unknown> = Promise.resolve()
-  let waiter: { id: string; reply(m: DaemonToExt): void; fail(error: string): void } | null = null
+  let waiter: { id?: string; reply(m: DaemonToExt): void; fail(error: string): void } | null = null
   const snapshotFns = new Set<(tasks: StoredTask[]) => void>()
   const stateFns = new Set<(s: ConnState) => void>()
 
@@ -149,7 +149,7 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
     } else if (m.type === 'ack' || m.type === 'error') {
       const w = waiter
       if (!w) return
-      if (m.type === 'ack' && m.id !== w.id) {
+      if (m.type === 'ack' && w.id !== undefined && m.id !== w.id) {
         // Out-of-step reply: the pairing of requests and replies can no longer be trusted. Start over.
         if (ws) breakSocket(ws)
         return
@@ -290,7 +290,7 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
           breakSocket(sock) // a reply may still arrive late; start over rather than mis-pair it with the next request
         }, SEND_TIMEOUT_MS)
         const w = {
-          id: 'id' in msg ? msg.id : '',
+          id: 'id' in msg ? msg.id : undefined,
           reply(m: DaemonToExt) {
             cancel()
             if (m.type === 'ack') resolve({ ok: true, status: m.status })

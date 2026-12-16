@@ -9,6 +9,7 @@ import { memoryArea } from './testing'
 
 const task = (id: string, channel = 'x'): StoredTask => mkTask({ id, channel: channel as StoredTask['channel'] })
 
+const EXT_ORIGIN = 'chrome-extension://abcdefgh/'
 const opened = (id: string): StoredTask => ({ ...task(id), status: 'opened' })
 
 function setup(source: Partial<TaskSource> = {}, tasks: StoredTask[] = [opened('t1')]) {
@@ -29,9 +30,10 @@ function setup(source: Partial<TaskSource> = {}, tasks: StoredTask[] = [opened('
   const handle = createMessageHandler({
     source: src, conn,
     getSnapshot: async () => ({ tasks }),
-    refresh, bindings, openTab, now: () => now,
+    refresh, bindings, openTab, now: () => now, extensionOrigin: EXT_ORIGIN,
   })
-  return { handle, src, refresh, openTab, bindings, conn, setNow: (n: number) => { now = n } }
+  const asPanel: typeof handle = (m, sender = { url: `${EXT_ORIGIN}sidepanel.html` }) => handle(m, sender)
+  return { handle: asPanel, raw: handle, src, refresh, openTab, bindings, conn, setNow: (n: number) => { now = n } }
 }
 
 describe('task:open', () => {
@@ -163,6 +165,7 @@ describe('task:reject', () => {
 
 describe('extension-pages-only messages', () => {
   const fromTab = { tab: { id: 7 }, url: 'https://x.com/home' }
+  const fromOptions = { tab: { id: 3 }, url: `${EXT_ORIGIN}options.html` }
   it.each([
     { type: 'conn:pair', code: '123456' },
     { type: 'conn:unpair' },
@@ -180,6 +183,46 @@ describe('extension-pages-only messages', () => {
     expect(s.src.reject).not.toHaveBeenCalled()
     expect(s.src.editText).not.toHaveBeenCalled()
     expect(s.src.reportLink).not.toHaveBeenCalled()
+  })
+})
+
+describe('extension origin check', () => {
+  it('accepts pairing from the options page (it has a tab) and from the side panel (no tab)', async () => {
+    const s = setup()
+    expect(await s.handle({ type: 'conn:pair', code: '123456' }, { tab: { id: 3 }, url: `${EXT_ORIGIN}options.html` })).toEqual({ ok: true })
+    expect(await s.handle({ type: 'conn:unpair' }, { url: `${EXT_ORIGIN}sidepanel.html` })).toEqual({ ok: true })
+    expect(s.conn.pair).toHaveBeenCalled()
+  })
+  it('rejects a content script and a sender without url', async () => {
+    const s = setup()
+    expect((await s.handle({ type: 'conn:pair', code: '1' }, { tab: { id: 3 }, url: 'https://x.com/home' }) as { ok: boolean }).ok).toBe(false)
+    expect((await s.raw({ type: 'conn:unpair' }) as { ok: boolean }).ok).toBe(false)
+    expect(s.conn.pair).not.toHaveBeenCalled()
+  })
+})
+
+describe('task:open race', () => {
+  it('waits for the refreshed snapshot before opening the tab, so an early claim keeps the binding', async () => {
+    let list: StoredTask[] = [task('t1')]
+    const s = setup({}, list)
+    // replace snapshot with an async-applied one
+    const bindings = createBindings(memoryArea())
+    const refresh = vi.fn(async () => { await new Promise((r) => setTimeout(r, 5)); list = [opened('t1')] })
+    const openTab = vi.fn(async () => { await bindings.bindTab(42, 't1', 1000); return 42 as number | undefined })
+    const handle = createMessageHandler({
+      source: s.src, conn: s.conn, getSnapshot: async () => ({ tasks: list }), refresh,
+      bindings: { ...bindings, bindTab: async () => {} } as typeof bindings, openTab, now: () => 1000, extensionOrigin: EXT_ORIGIN,
+    })
+    // wrap openTab to claim immediately once it is called
+    let claimed: unknown
+    openTab.mockImplementation(async () => {
+      await bindings.bindTab(42, 't1', 1000)
+      claimed = await handle({ type: 'tab:claim' }, onX(42))
+      return 42
+    })
+    await handle({ type: 'task:open', taskId: 't1', reopen: false }, { url: `${EXT_ORIGIN}sidepanel.html` })
+    expect((claimed as { task: { id: string } }).task.id).toBe('t1')
+    expect(await bindings.claimTab(42, 1001)).not.toBeNull()
   })
 })
 

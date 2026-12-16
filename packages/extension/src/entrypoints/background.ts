@@ -92,6 +92,7 @@ export default defineBackground(() => {
     bindings,
     openTab: async (url) => (await browser.tabs.create({ url })).id,
     now: () => Date.now(),
+    extensionOrigin: browser.runtime.getURL('/' as never),
   })
 
   browser.runtime.onMessage.addListener((msg: Msg, sender, sendResponse) => {

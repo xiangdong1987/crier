@@ -34,6 +34,8 @@ export interface HandlerDeps {
   bindings: Bindings
   openTab(url: string): Promise<number | undefined>
   now(): number
+  /** Origin of the extension's own pages, e.g. `chrome-extension://<id>/`. */
+  extensionOrigin: string
 }
 
 type Result = { ok: true } | { ok: false; error: string }
@@ -86,8 +88,8 @@ export function createMessageHandler(d: HandlerDeps) {
   }
 
   return async function handle(msg: Msg, sender: Sender = {}): Promise<unknown> {
-    // Only extension pages (side panel, options) may drive the daemon; page scripts in tabs may not.
-    if (EXTENSION_PAGE_ONLY.has(msg.type) && sender.tab) return { ok: false, error: 'Not allowed from a page' }
+    // Only the extension's own pages (side panel, options) may drive the daemon; content scripts may not.
+    if (EXTENSION_PAGE_ONLY.has(msg.type) && !(sender.url ?? '').startsWith(d.extensionOrigin)) return { ok: false, error: 'Not allowed from a page' }
     switch (msg.type) {
       case 'tasks:get': {
         const s = await d.getSnapshot()
@@ -108,6 +110,8 @@ export function createMessageHandler(d: HandlerDeps) {
             return { ok: false, error: msgOf(e) }
           }
         }
+        // Wait for the snapshot that shows the task as opened, so an early tab:claim does not see a stale status.
+        await d.refresh()
         const tabId = await d.openTab(target)
         if (tabId !== undefined) await d.bindings.bindTab(tabId, task.id, d.now())
         await d.refresh()
