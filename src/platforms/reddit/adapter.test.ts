@@ -76,6 +76,15 @@ describe('detect reply', () => {
     expect(r.detectPublished(reply(), doc, base))
       .toBe('https://www.reddit.com/r/test/comments/abc123/post/c4/')
   })
+  it('own new comment with non-matching text: null', () => {
+    const doc = load('thread-after-mismatch', 'https://www.reddit.com/r/test/comments/abc123/post/')
+    expect(r.detectPublished(reply(), doc, new Set(['https://www.reddit.com/r/test/comments/abc123/post/c2/']))).toBeNull()
+  })
+  it('own new comment with matching text is returned (whitespace/case-insensitive)', () => {
+    const doc = load('thread-after-mismatch', 'https://www.reddit.com/r/test/comments/abc123/post/')
+    expect(r.detectPublished(task({ kind: 'reply', body: 'Something unrelated' }), doc, new Set(['https://www.reddit.com/r/test/comments/abc123/post/c2/'])))
+      .toBe('https://www.reddit.com/r/test/comments/abc123/post/c7/')
+  })
   it('own existing comment in baseline is not returned', () => {
     const doc = load('thread')
     expect(r.detectPublished(reply(), doc, r.baselineLinks(doc))).toBeNull()

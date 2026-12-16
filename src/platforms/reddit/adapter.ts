@@ -26,6 +26,12 @@ function currentUser(doc: Document): string | null {
   return href?.match(/^\/user\/([^/]+)/)?.[1] ?? null
 }
 
+const MATCH_LEN = 40
+
+function norm(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
 function commentLink(permalink: string): string {
   try {
     return new URL(permalink, ORIGIN).href
@@ -84,10 +90,13 @@ export const redditAdapter: PlatformAdapter = {
     }
     const me = currentUser(doc)
     if (!me) return null
+    const needle = norm(task.body).slice(0, MATCH_LEN).trim()
     for (const c of doc.querySelectorAll(SEL.comment)) {
       if ((c.getAttribute('author') ?? '').toLowerCase() !== me.toLowerCase()) continue
       const link = commentLink(c.getAttribute('permalink') ?? '')
-      if (link && !baseline.has(link)) return link
+      if (!link || baseline.has(link)) continue
+      const text = norm(c.querySelector(SEL.commentText)?.textContent ?? '')
+      if (needle && text.includes(needle)) return link
     }
     return null
   },
