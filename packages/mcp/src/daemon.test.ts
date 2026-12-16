@@ -293,6 +293,22 @@ describe('task flow', () => {
     expect(await e.next('error')).toMatchObject({ code: 'bad_request', status: 'posted' })
   })
 
+  it('a second posted with a different url is refused, not silently dropped', async () => {
+    await start()
+    const key = await pairExt()
+    const { e } = await helloExt(key)
+    const a = await agent()
+    const [t] = (await call(a, 'push', { tasks: [TASK], agent: 'A' })).result
+    e.send({ type: 'open', id: t.id })
+    expect(await e.next('ack')).toEqual({ type: 'ack', id: t.id, status: 'opened' })
+    e.send({ type: 'posted', id: t.id, url: 'https://x.com/me/status/9' })
+    expect(await e.next('ack')).toEqual({ type: 'ack', id: t.id, status: 'posted' })
+    e.send({ type: 'posted', id: t.id, url: 'https://x.com/me/status/10' })
+    expect(await e.next('error')).toMatchObject({ code: 'bad_request', status: 'posted', message: expect.stringMatching(/already posted/) })
+    const [stored] = (await call(a, 'list', {})).result.filter((x: any) => x.id === t.id)
+    expect(stored.postedUrl).toBe('https://x.com/me/status/9')
+  })
+
   it('edit with an empty required title is refused with the reason', async () => {
     await start()
     const key = await pairExt()

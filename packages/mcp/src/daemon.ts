@@ -101,10 +101,14 @@ export async function startDaemon(opts: {
     }
     if (r.ok && r.status) { send(ws, { type: 'ack', id: m.id, status: r.status }); return }
     // A repeated or late action that the task already reflects is a success, not a conflict.
-    if (!r.error && target !== null && r.status === target) { send(ws, { type: 'ack', id: m.id, status: target }); return }
+    // A repeated `posted` only counts when it carries the same url; a different one would be dropped.
+    const conflictingUrl = m.type === 'posted' && store.list().find((t) => t.id === m.id)?.postedUrl !== m.url
+    if (!r.error && target !== null && r.status === target && !conflictingUrl) { send(ws, { type: 'ack', id: m.id, status: target }); return }
     const message = r.error === 'write_failed'
       ? `could not save; task status is ${r.status}`
-      : r.status === null ? `unknown task ${m.id}` : r.reason ?? `cannot ${m.type} task in status ${r.status}`
+      : r.status === null ? `unknown task ${m.id}`
+      : conflictingUrl && r.status === 'posted' ? 'task already posted with a different url'
+      : r.reason ?? `cannot ${m.type} task in status ${r.status}`
     send(ws, r.status === null
       ? { type: 'error', code: 'bad_request', message }
       : { type: 'error', code: 'bad_request', message, status: r.status })
