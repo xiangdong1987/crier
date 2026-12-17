@@ -1,0 +1,59 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createReplyMenu, type ReplyMenuDeps, type ReplyTarget } from './replyMenu'
+
+const TARGET: ReplyTarget = { sourceUrl: 'https://x.com/bob/status/1', author: 'bob', text: 'hello' }
+
+function setup(over: Partial<ReplyMenuDeps> = {}) {
+  const d = {
+    getTarget: vi.fn(async () => TARGET as ReplyTarget | null),
+    toast: vi.fn(async () => {}),
+    draftReply: vi.fn(async () => ({ ok: true as const })),
+    openTask: vi.fn(async () => ({ ok: true as const })),
+    newId: () => 'r1',
+    ...over,
+  } as ReplyMenuDeps & Record<string, ReturnType<typeof vi.fn>>
+  return { d, menu: createReplyMenu(d) }
+}
+
+describe('reply menu', () => {
+  it('drafts the right-clicked post, says so, and opens the task when done', async () => {
+    const { d, menu } = setup()
+    await menu.onClick(7)
+    expect(d.draftReply).toHaveBeenCalledWith({ id: 'r1', ...TARGET })
+    expect(d.toast).toHaveBeenCalledWith(7, expect.stringMatching(/drafting|生成/i))
+    await menu.onDone({ type: 'draft_done', id: 'r1', ok: true, taskId: 't9' })
+    expect(d.openTask).toHaveBeenCalledWith('t9')
+  })
+
+  it('does not ask the daemon when no post was right-clicked', async () => {
+    const { d, menu } = setup({ getTarget: vi.fn(async () => null) })
+    await menu.onClick(7)
+    expect(d.draftReply).not.toHaveBeenCalled()
+    expect(d.toast).toHaveBeenCalledWith(7, expect.stringMatching(/right-click|右键/i))
+  })
+
+  it('treats an unreachable content script like no post', async () => {
+    const { d, menu } = setup({ getTarget: vi.fn(async () => { throw new Error('no receiver') }) })
+    await menu.onClick(7)
+    expect(d.draftReply).not.toHaveBeenCalled()
+  })
+
+  it('shows a refused request and a failed draft in the tab that asked', async () => {
+    const refused = setup({ draftReply: vi.fn(async () => ({ ok: false as const, error: 'offline' })) })
+    await refused.menu.onClick(3)
+    expect(refused.d.toast).toHaveBeenCalledWith(3, expect.stringContaining('offline'))
+
+    const { d, menu } = setup()
+    await menu.onClick(5)
+    await menu.onDone({ type: 'draft_done', id: 'r1', ok: false, error: 'cannot find command claude' })
+    expect(d.openTask).not.toHaveBeenCalled()
+    expect(d.toast).toHaveBeenLastCalledWith(5, expect.stringContaining('cannot find command claude'))
+  })
+
+  it('opens a finished draft even when it was asked before a worker restart', async () => {
+    const { d, menu } = setup()
+    await menu.onDone({ type: 'draft_done', id: 'old', ok: true, taskId: 't1' })
+    expect(d.openTask).toHaveBeenCalledWith('t1')
+    expect(d.toast).not.toHaveBeenCalled()
+  })
+})

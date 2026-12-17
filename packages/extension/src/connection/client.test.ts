@@ -76,6 +76,11 @@ class FakeWS implements WebSocketLike {
         this.push({ type: 'ping' })
         this.push({ type: 'image_chunk', id: m.id, index: 0, seq: 1, last: true, mime: 'image/png', data: 'AwQ=' })
         return
+      case 'draft_reply':
+        if (!daemon.replies) return
+        if (m.id === 'busy') { this.push({ type: 'error', code: 'bad_request', message: 'already drafting a reply to this post' }); return }
+        this.push({ type: 'draft_accepted', id: m.id })
+        return
       default:
         if (!daemon.replies) return
         if (m.id === 'missing') this.push({ type: 'error', code: 'bad_request', message: 'unknown task missing' })
@@ -368,6 +373,27 @@ describe('daemon connection', () => {
     await flush()
     daemon.live[0].push({ type: 'image_chunk', id: 'a', index: 0, seq: 0, last: true, mime: 'image/png', data: 'AA==' })
     expect(await p).toEqual({ ok: false, error: 'disconnected' })
+  })
+
+  it('draftReply resolves on draft_accepted or returns the daemon error', async () => {
+    const s = await connected()
+    const req = { sourceUrl: 'https://x.com/b/status/1', author: 'b', text: 't' }
+    expect(await s.conn.draftReply({ id: 'r1', ...req })).toEqual({ ok: true })
+    expect(daemon.received.at(-1)).toEqual({ type: 'draft_reply', channel: 'x', id: 'r1', ...req })
+    expect(await s.conn.draftReply({ id: 'busy', ...req })).toEqual({ ok: false, error: 'already drafting a reply to this post' })
+  })
+
+  it('draft_done goes to its listeners and does not disturb a request in flight', async () => {
+    const s = await connected()
+    const done: unknown[] = []
+    s.conn.onDraftDone((m) => done.push(m))
+    daemon.replies = false
+    const p = s.conn.send({ type: 'open', id: 'a' })
+    await flush()
+    daemon.live[0].push({ type: 'draft_done', id: 'r1', ok: true, taskId: 't1' })
+    expect(done).toEqual([{ type: 'draft_done', id: 'r1', ok: true, taskId: 't1' }])
+    daemon.live[0].push({ type: 'ack', id: 'a', status: 'opened' })
+    expect(await p).toEqual({ ok: true, status: 'opened' })
   })
 
   it('a daemon error reply is still matched FIFO to the in-flight request', async () => {

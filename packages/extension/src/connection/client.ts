@@ -14,6 +14,7 @@ export type SendResult = { ok: true; status: TaskStatus } | { ok: false; error: 
 /** An image as the daemon sent it: base64 pieces in order (each decodes on its own). */
 export type ImageResult = { ok: true; mime: string; chunks: string[] } | { ok: false; error: string }
 /** Errors produced locally (not by the daemon); the request may be retried. */
+export type DraftDone = Extract<DaemonToExt, { type: 'draft_done' }>
 export const TRANSIENT_ERRORS = new Set(['offline', 'timeout', 'disconnected'])
 
 /** The subset of the browser WebSocket the client uses. */
@@ -45,6 +46,9 @@ export interface DaemonConnection {
   unpair(): Promise<void>
   send(msg: ExtToDaemon): Promise<SendResult>
   fetchImage(id: string, index: number): Promise<ImageResult>
+  /** Ask the daemon to draft a reply with the local AI; resolves once accepted. The result arrives via onDraftDone. */
+  draftReply(req: { id: string; sourceUrl: string; author: string; text: string }): Promise<{ ok: true } | { ok: false; error: string }>
+  onDraftDone(fn: (m: DraftDone) => void): () => void
   onSnapshot(fn: (tasks: StoredTask[]) => void): () => void
   onState(fn: (s: ConnState) => void): () => void
 }
@@ -85,6 +89,7 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
   /** `accept` returns 'done' (waiter finished), 'more' (keep waiting) or 'bad' (reply out of step). */
   let waiter: { id?: string; accept(m: DaemonToExt): 'done' | 'more' | 'bad'; fail(error: string): void } | null = null
   const snapshotFns = new Set<(tasks: StoredTask[]) => void>()
+  const draftFns = new Set<(m: DraftDone) => void>()
   const stateFns = new Set<(s: ConnState) => void>()
 
   function setState(s: ConnState) {
@@ -158,7 +163,9 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
   function handle(m: DaemonToExt) {
     if (m.type === 'snapshot') {
       for (const fn of snapshotFns) fn(m.tasks)
-    } else if (m.type === 'ack' || m.type === 'error' || m.type === 'image_chunk') {
+    } else if (m.type === 'draft_done') {
+      for (const fn of draftFns) fn(m)
+    } else if (m.type === 'ack' || m.type === 'error' || m.type === 'image_chunk' || m.type === 'draft_accepted') {
       const w = waiter
       if (!w) return
       const verdict = m.type !== 'error' && w.id !== undefined && m.id !== w.id ? 'bad' : w.accept(m)
@@ -360,6 +367,15 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
     }, (error) => ({ ok: false, error }))
   }
 
+  function draftReply(req: { id: string; sourceUrl: string; author: string; text: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+    return exchange<{ ok: true } | { ok: false; error: string }>({ type: 'draft_reply', channel: 'x', ...req }, (m, finish) => {
+      if (m.type === 'draft_accepted') finish({ ok: true })
+      else if (m.type === 'error') finish({ ok: false, error: m.message })
+      else return 'bad'
+      return 'done'
+    }, (error) => ({ ok: false, error }))
+  }
+
   return {
     state: () => st,
     lastError: () => lastError,
@@ -368,6 +384,11 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
     unpair,
     send,
     fetchImage,
+    draftReply,
+    onDraftDone(fn) {
+      draftFns.add(fn)
+      return () => draftFns.delete(fn)
+    },
     onSnapshot(fn) {
       snapshotFns.add(fn)
       return () => snapshotFns.delete(fn)

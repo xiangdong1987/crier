@@ -4,7 +4,7 @@ import { RejectedError, type TaskSource } from '../core/source'
 import type { StoredTask } from '@crier/protocol'
 import { mkTask } from '../core/testing'
 import { createBindings } from './bindings'
-import { createMessageHandler } from './messages'
+import { createMessageHandler, type Msg, type Sender } from './messages'
 import { memoryArea } from './testing'
 
 const task = (id: string, channel = 'x'): StoredTask => mkTask({ id, channel: channel as StoredTask['channel'] })
@@ -34,11 +34,18 @@ function setup(source: Partial<TaskSource> = {}, tasks: StoredTask[] = [opened('
     getSnapshot: async () => ({ tasks }),
     refresh, bindings, openTab, now: () => now, extensionOrigin: EXT_ORIGIN,
   })
-  const asPanel: typeof handle = (m, sender = { url: `${EXT_ORIGIN}sidepanel.html` }) => handle(m, sender)
+  const asPanel = (m: Msg, sender: Sender = { url: `${EXT_ORIGIN}sidepanel.html` }) => handle(m, sender)
   return { handle: asPanel, raw: handle, src, refresh, openTab, bindings, conn, setNow: (n: number) => { now = n } }
 }
 
 describe('task:open', () => {
+  it('openTask is also callable directly by the background (right-click replies)', async () => {
+    const s = setup({}, [task('t1')])
+    expect(await s.raw.openTask('t1')).toEqual({ ok: true })
+    expect(s.openTab).toHaveBeenCalledTimes(1)
+    expect(await s.raw.openTask('nope')).toEqual({ ok: false, error: 'Task not found' })
+  })
+
   it('marks opened, opens the adapter target and binds the tab', async () => {
     const s = setup({}, [task('t1')])
     const r = await s.handle({ type: 'task:open', taskId: 't1' })

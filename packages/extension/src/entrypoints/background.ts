@@ -4,12 +4,15 @@ import { createNotificationClickHandler, createWindowTracker, enableActionClickO
 import { createSerialRunner } from '../background/serial'
 import { createMessageHandler, type Msg } from '../background/messages'
 import { applySnapshot, type SnapshotStore, type Snapshot } from '../background/snapshot'
+import { createReplyMenu, type ReplyTarget } from '../background/replyMenu'
+import { t } from '../i18n'
 import { createDaemonConnection, type ConnectionDeps } from '../connection/client'
 import { createDaemonSource } from '../core/source'
 import type { StoredTask } from '@crier/protocol'
 
 /** Wakes the worker to retry the daemon if it was suspended while offline (timers die with the worker). */
 const RECONNECT_ALARM = 'crier-reconnect'
+const REPLY_MENU = 'crier-reply'
 
 // Everything runs inside main(): WXT imports this module at build time in Node.
 export default defineBackground(() => {
@@ -81,6 +84,11 @@ export default defineBackground(() => {
 
   async function onBrowserStart() {
     await enableActionClickOpens(sidePanel).catch(() => {})
+    await browser.contextMenus.removeAll()
+    browser.contextMenus.create({
+      id: REPLY_MENU, title: t('menuReply'), contexts: ['all'],
+      documentUrlPatterns: ['https://x.com/*', 'https://twitter.com/*'],
+    })
     await browser.alarms.create(RECONNECT_ALARM, { periodInMinutes: 0.5 })
   }
 
@@ -93,6 +101,18 @@ export default defineBackground(() => {
     openTab: async (url) => (await browser.tabs.create({ url })).id,
     now: () => Date.now(),
     extensionOrigin: browser.runtime.getURL('/' as never),
+  })
+
+  const replyMenu = createReplyMenu({
+    getTarget: (tabId) => browser.tabs.sendMessage(tabId, { type: 'crier:target' }) as Promise<ReplyTarget | null>,
+    toast: async (tabId, text) => { await browser.tabs.sendMessage(tabId, { type: 'crier:toast', text }).catch(() => {}) },
+    draftReply: (req) => conn.draftReply(req),
+    openTask: (id) => handle.openTask(id),
+    newId: () => crypto.randomUUID(),
+  })
+  conn.onDraftDone((m) => void replyMenu.onDone(m).catch(() => {}))
+  browser.contextMenus.onClicked.addListener((info, tab) => {
+    if (info.menuItemId === REPLY_MENU && tab?.id !== undefined) void replyMenu.onClick(tab.id).catch(() => {})
   })
 
   browser.runtime.onMessage.addListener((msg: Msg, sender, sendResponse) => {

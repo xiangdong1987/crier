@@ -12,7 +12,7 @@ export default defineConfig({
     icons: { 16: '/icon/16.png', 32: '/icon/32.png', 48: '/icon/48.png', 128: '/icon/128.png' },
     action: { default_icon: { 16: '/icon/16.png', 32: '/icon/32.png', 48: '/icon/48.png', 128: '/icon/128.png' } },
     // alarms: wakes the worker to reconnect to the local daemon; MV3's default CSP does not restrict connect-src.
-    permissions: ['storage', 'sidePanel', 'alarms', 'notifications'],
+    permissions: ['storage', 'sidePanel', 'alarms', 'notifications', 'contextMenus'],
     host_permissions: [
       'https://x.com/*',
       'https://twitter.com/*',

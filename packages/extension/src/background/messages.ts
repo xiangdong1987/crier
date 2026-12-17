@@ -89,7 +89,29 @@ export function createMessageHandler(d: HandlerDeps) {
     return { tabId, binding, task }
   }
 
-  return async function handle(msg: Msg, sender: Sender = {}): Promise<unknown> {
+  /** Mark a task opened (if it is not yet), open its compose page and bind the tab to it. */
+  async function openTask(taskId: string): Promise<Result> {
+    const task = await findTask(taskId)
+    if (!task) return { ok: false, error: 'Task not found' }
+    const target = adapterFor(task.channel).buildTarget(task)
+    if (!target) return { ok: false, error: 'No page to open for this task' }
+    // The task's own status decides: a pending task must be marked opened first, an opened one is just reopened.
+    if (task.status !== 'opened') {
+      try {
+        await d.source.markOpened(task.id)
+      } catch (e) {
+        return { ok: false, error: msgOf(e) }
+      }
+    }
+    // Wait for the snapshot that shows the task as opened, so an early tab:claim does not see a stale status.
+    await d.refresh()
+    const tabId = await d.openTab(target)
+    if (tabId !== undefined) await d.bindings.bindTab(tabId, task.id, d.now())
+    await d.refresh()
+    return { ok: true }
+  }
+
+  return Object.assign(async function handle(msg: Msg, sender: Sender = {}): Promise<unknown> {
     // Only the extension's own pages (side panel, options) may drive the daemon; content scripts may not.
     if (EXTENSION_PAGE_ONLY.has(msg.type) && !(sender.url ?? '').startsWith(d.extensionOrigin)) return { ok: false, error: 'Not allowed from a page' }
     switch (msg.type) {
@@ -100,26 +122,8 @@ export function createMessageHandler(d: HandlerDeps) {
       case 'tasks:refresh':
         await d.refresh()
         return { ok: true }
-      case 'task:open': {
-        const task = await findTask(msg.taskId)
-        if (!task) return { ok: false, error: 'Task not found' }
-        const target = adapterFor(task.channel).buildTarget(task)
-        if (!target) return { ok: false, error: 'No page to open for this task' }
-        // The task's own status decides: a pending task must be marked opened first, an opened one is just reopened.
-        if (task.status !== 'opened') {
-          try {
-            await d.source.markOpened(task.id)
-          } catch (e) {
-            return { ok: false, error: msgOf(e) }
-          }
-        }
-        // Wait for the snapshot that shows the task as opened, so an early tab:claim does not see a stale status.
-        await d.refresh()
-        const tabId = await d.openTab(target)
-        if (tabId !== undefined) await d.bindings.bindTab(tabId, task.id, d.now())
-        await d.refresh()
-        return { ok: true }
-      }
+      case 'task:open':
+        return openTask(msg.taskId)
       case 'task:reject':
         return withSource((s) => s.reject(msg.taskId, msg.reason))
       case 'task:edit':
@@ -174,5 +178,5 @@ export function createMessageHandler(d: HandlerDeps) {
         await d.conn.unpair()
         return { ok: true }
     }
-  }
+  }, { openTask })
 }
