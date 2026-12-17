@@ -6,6 +6,7 @@ export interface ReplyTarget { sourceUrl: string; author: string; text: string }
 export interface ReplyMenuDeps {
   /** The post under the last right-click in that tab, from its content script; null when there is none. */
   getTarget(tabId: number): Promise<ReplyTarget | null>
+  /** Show a message in that tab; implementations fall back to a system notification when the tab cannot show it. */
   toast(tabId: number, text: string): Promise<void>
   draftReply(req: ReplyTarget & { id: string }): Promise<{ ok: true } | { ok: false; error: string }>
   openTask(taskId: string): Promise<{ ok: true } | { ok: false; error: string }>
@@ -18,7 +19,14 @@ export function createReplyMenu(d: ReplyMenuDeps) {
   const asked = new Map<string, number>()
 
   async function onClick(tabId: number): Promise<void> {
-    const target = await d.getTarget(tabId).catch(() => null)
+    let target: ReplyTarget | null
+    try {
+      target = await d.getTarget(tabId)
+    } catch {
+      // No content script in that tab: it was open before Crier was installed or reloaded.
+      await d.toast(tabId, t('replyReload'))
+      return
+    }
     if (!target) { await d.toast(tabId, t('replyNoPost')); return }
     const id = d.newId()
     const r = await d.draftReply({ id, ...target })

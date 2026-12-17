@@ -50,4 +50,21 @@ describe('trackContextTarget', () => {
   it('returns null before any right-click', () => {
     expect(read()).toBeNull()
   })
+
+  it('reads the newer X layout: no data-testid or <time>, text marked by lang', () => {
+    document.body.innerHTML = `
+      <article role="article" id="new">
+        <a href="/eve"><img alt="" data-post-avatar></a>
+        <a href="/eve">Eve</a><a href="/eve">@eve</a>
+        <a href="/eve/status/555">2h</a>
+        <div lang="en" dir="auto" id="body">Shipping on Fridays is fine actually</div>
+        <a href="/eve/status/555/photo/1"><img alt=""></a>
+      </article>
+      <article role="article" id="ad"><a href="/brand">Brand</a><div lang="en" dir="auto">Buy now</div></article>`
+    read = trackContextTarget(document)
+    rightClick(document.querySelector('#body')!)
+    expect(read()).toEqual({ sourceUrl: 'https://x.com/eve/status/555', author: 'eve', text: 'Shipping on Fridays is fine actually' })
+    rightClick(document.querySelector('#ad div')!)
+    expect(read()).toBeNull()
+  })
 })

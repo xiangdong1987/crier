@@ -32,10 +32,11 @@ describe('reply menu', () => {
     expect(d.toast).toHaveBeenCalledWith(7, expect.stringMatching(/right-click|右键/i))
   })
 
-  it('treats an unreachable content script like no post', async () => {
+  it('asks to reload the page when its content script cannot be reached', async () => {
     const { d, menu } = setup({ getTarget: vi.fn(async () => { throw new Error('no receiver') }) })
     await menu.onClick(7)
     expect(d.draftReply).not.toHaveBeenCalled()
+    expect(d.toast).toHaveBeenCalledWith(7, expect.stringMatching(/reload|刷新/i))
   })
 
   it('shows a refused request and a failed draft in the tab that asked', async () => {

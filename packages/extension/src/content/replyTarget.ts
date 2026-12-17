@@ -2,18 +2,28 @@ import type { ReplyTarget } from '../background/replyMenu'
 import { X_SELECTORS } from '../platforms/x/selectors'
 
 const STATUS_RE = /^\/([^/]+)\/status\/(\d+)/
+/** Post text: the older layout marks it with data-testid, the newer one only with lang + dir="auto". */
+const TEXT_SELECTOR = `${X_SELECTORS.tweetText}, [lang][dir="auto"]`
 
-/** The post inside an X article: its own permalink is the status link that wraps its <time> (a quoted post has its own). */
-export function readPost(article: Element): ReplyTarget | null {
-  const link = [...article.querySelectorAll(X_SELECTORS.statusLink)].find(
-    (a) => a.querySelector('time') && a.closest('article') === article,
-  )
-  let m: RegExpMatchArray | null = null
+function statusOf(a: Element): RegExpMatchArray | null {
   try {
-    m = new URL(link?.getAttribute('href') ?? '', 'https://x.com').pathname.match(STATUS_RE)
-  } catch { /* no usable link */ }
+    return new URL(a.getAttribute('href') ?? '', 'https://x.com').pathname.match(STATUS_RE)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The post inside an X article. Its own permalink is the timestamp link: the one wrapping a <time>
+ * (older layout), else the first status link (newer layout). Elements of a nested (quoted) article are skipped.
+ */
+export function readPost(article: Element): ReplyTarget | null {
+  const own = (el: Element) => el.closest(X_SELECTORS.article) === article
+  const links = [...article.querySelectorAll('a[href]')].filter((a) => own(a) && statusOf(a))
+  const link = links.find((a) => a.querySelector('time')) ?? links[0]
+  const m = link ? statusOf(link) : null
   if (!m) return null
-  const textEl = [...article.querySelectorAll(X_SELECTORS.tweetText)].find((el) => el.closest('article') === article)
+  const textEl = [...article.querySelectorAll(TEXT_SELECTOR)].find(own)
   const text = textEl?.textContent?.trim() ?? ''
   if (!text) return null
   return { sourceUrl: `https://x.com/${m[1]}/status/${m[2]}`, author: m[1], text: text.slice(0, 5000) }

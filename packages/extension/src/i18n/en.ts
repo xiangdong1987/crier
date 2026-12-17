@@ -11,6 +11,7 @@ export const en = {
   replyDrafting: 'Drafting a reply with your local AI…',
   replyNoPost: 'Right-click on a post to reply to it',
   replyFailed: 'Could not draft a reply: {msg}',
+  replyReload: 'Reload this page, then right-click the post again',
   copyFailed: 'Copy failed, please copy the text from the side panel.',
   pasteFromPanel: 'Draft is on your clipboard from the side panel — paste it.',
   reported: 'Link reported.',
