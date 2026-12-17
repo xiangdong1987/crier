@@ -4,7 +4,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
-import { AUTO_PAIR_PATH, EXTENSION_ID, ExtToDaemonSchema, PROTOCOL_VERSION, TASK_STATUSES, validateTaskInput, type DaemonToExt, type ExtToDaemon, type TaskStatus } from '@crier/protocol'
+import { AUTO_PAIR_PATH, EXTENSION_IDS, ExtToDaemonSchema, PROTOCOL_VERSION, TASK_STATUSES, validateTaskInput, type DaemonToExt, type ExtToDaemon, type TaskStatus } from '@crier/protocol'
 import { z } from 'zod'
 import { writeJsonAtomic } from './paths.ts'
 import { Pairing, EXTENSION_ID_RE } from './pairing.ts'
@@ -379,7 +379,8 @@ export async function startDaemon(opts: {
     const deny = (status: number, text: string) => { res.writeHead(status, { 'Content-Type': 'text/plain' }).end(text) }
     if (req.method !== 'POST') return deny(405, 'Method Not Allowed')
     if (req.headers.host !== `${HOST}:${port}`) return deny(403, 'Forbidden')
-    if (req.headers.origin !== `${EXT_PREFIX}${EXTENSION_ID}`) return deny(403, 'Forbidden')
+    const origin = req.headers.origin ?? ''
+    if (!origin.startsWith(EXT_PREFIX) || !EXTENSION_IDS.includes(origin.slice(EXT_PREFIX.length))) return deny(403, 'Forbidden')
     if (ext) return deny(409, 'an extension is already connected')
     const code = pairing.issueCode()
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })

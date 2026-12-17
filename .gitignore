@@ -1,6 +1,7 @@
 .superpowers/
 node_modules/
 .output/
+.output-store/
 .wxt/
 *.log
 .DS_Store
