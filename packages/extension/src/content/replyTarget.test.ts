@@ -1,0 +1,53 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { trackContextTarget } from './replyTarget'
+
+const POST = `
+<main>
+  <article data-testid="tweet" id="outer">
+    <a href="/bob"><span>Bob</span></a>
+    <a href="/bob/status/111"><time datetime="2026-12-17T10:00:00Z">1h</time></a>
+    <div data-testid="tweetText" id="text">CI took <b>two hours</b> again</div>
+    <div role="link">
+      <article data-testid="tweet" id="quoted">
+        <a href="/carol/status/222"><time datetime="2026-12-16T10:00:00Z">1d</time></a>
+        <div data-testid="tweetText">quoted text</div>
+      </article>
+    </div>
+    <a href="/bob/status/111/analytics">stats</a>
+  </article>
+  <article data-testid="tweet" id="empty"><a href="/dan/status/333"><time>2h</time></a></article>
+  <div id="outside">sidebar</div>
+</main>`
+
+function rightClick(el: Element) {
+  el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+}
+
+describe('trackContextTarget', () => {
+  let read: ReturnType<typeof trackContextTarget>
+  beforeEach(() => {
+    document.body.innerHTML = POST
+    read = trackContextTarget(document)
+  })
+
+  it('reads the right-clicked post: its own link, author and text', () => {
+    rightClick(document.querySelector('#text b')!)
+    expect(read()).toEqual({ sourceUrl: 'https://x.com/bob/status/111', author: 'bob', text: 'CI took two hours again' })
+  })
+
+  it('reads a quoted post when that is what was right-clicked', () => {
+    rightClick(document.querySelector('#quoted [data-testid="tweetText"]')!)
+    expect(read()).toEqual({ sourceUrl: 'https://x.com/carol/status/222', author: 'carol', text: 'quoted text' })
+  })
+
+  it('returns null outside a post, or for a post without text', () => {
+    rightClick(document.querySelector('#outside')!)
+    expect(read()).toBeNull()
+    rightClick(document.querySelector('#empty')!)
+    expect(read()).toBeNull()
+  })
+
+  it('returns null before any right-click', () => {
+    expect(read()).toBeNull()
+  })
+})

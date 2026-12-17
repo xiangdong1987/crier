@@ -71,6 +71,15 @@ Cursor (`~/.cursor/mcp.json`):
 }
 ```
 
+## Right-click reply (X)
+
+On x.com, right-click a post and choose **Crier: AI reply to this post**. The daemon asks your local AI for a reply, stores it as a normal reply task, and opens the reply box filled in. You check it and press send yourself; the posted link is recorded as usual.
+
+- The default command is `claude -p` with no tools (`--tools ""`), no saved session, no MCP servers and no settings hooks, so text in the post cannot make the AI do anything on your machine. It uses your Claude Code login.
+- To use another AI, set `CRIER_REPLY_CMD` for the daemon to a JSON array, for example `["codex","exec","-"]`. The prompt is written to stdin and the reply is read from stdout. Generation times out after 60 seconds.
+- Write your voice in `~/.crier/voice.md`: who you are, what you make, the tone, the language, and when it is fine to mention your product. Without it replies are short, helpful, not promotional, in the language of the post.
+- Up to 2 replies are drafted at a time, and only one per post.
+
 ## Tools
 
 | Tool | What it does |

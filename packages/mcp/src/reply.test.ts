@@ -1,6 +1,6 @@
 import os from 'node:os'
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_REPLY_COMMAND, buildPrompt, cleanReply, replyCommand, runGenerator } from './reply.ts'
+import { DEFAULT_REPLY_COMMAND, buildPrompt, cleanReply, replyCommand, resolveCommand, runGenerator } from './reply.ts'
 
 const node = process.execPath
 const opts = { cwd: os.tmpdir(), timeoutMs: 10_000 }
@@ -72,5 +72,16 @@ describe('runGenerator', () => {
   it('kills a command that runs too long', async () => {
     await expect(runGenerator([node, '-e', 'setTimeout(() => {}, 5000)'], 'p', { ...opts, timeoutMs: 200 }))
       .rejects.toThrow('reply generation timed out after 0.2 s')
+  })
+})
+
+describe('resolveCommand', () => {
+  it('searches PATH, then ~/.local/bin and the usual folders; leaves paths and unknown names alone', () => {
+    const env = { PATH: '/a:/b', HOME: '/h' }
+    expect(resolveCommand('claude', env, (p) => p === '/b/claude')).toBe('/b/claude')
+    expect(resolveCommand('claude', env, (p) => p === '/h/.local/bin/claude')).toBe('/h/.local/bin/claude')
+    expect(resolveCommand('claude', env, (p) => p === '/opt/homebrew/bin/claude')).toBe('/opt/homebrew/bin/claude')
+    expect(resolveCommand('./x/claude', env, () => true)).toBe('./x/claude')
+    expect(resolveCommand('nope', env, () => false)).toBe('nope')
   })
 })

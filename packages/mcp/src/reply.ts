@@ -1,4 +1,7 @@
 // Right-click replies: the daemon asks a local AI CLI (default `claude -p`, no tools) for reply text.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { spawn } from 'node:child_process'
 
 /** No tools, no saved session, no MCP servers or settings hooks: the AI can only write text. Not --bare: that needs an API key. */
@@ -46,9 +49,22 @@ export function cleanReply(out: string): string | null {
   return s ? s : null
 }
 
+/**
+ * Where to find a bare command name: PATH, then the usual install folders. The daemon is often started
+ * by a GUI app whose PATH lacks them (claude installs into ~/.local/bin).
+ */
+export function resolveCommand(name: string, env: NodeJS.ProcessEnv, exists: (p: string) => boolean = fs.existsSync): string {
+  if (name.includes('/')) return name
+  const home = env.HOME ?? os.homedir()
+  const dirs = [...(env.PATH ?? '').split(path.delimiter).filter(Boolean),
+    path.join(home, '.local', 'bin'), path.join(home, '.claude', 'local'), '/opt/homebrew/bin', '/usr/local/bin']
+  for (const dir of dirs) if (exists(path.join(dir, name))) return path.join(dir, name)
+  return name
+}
+
 export function runGenerator(cmd: string[], prompt: string, opts: { cwd: string; timeoutMs: number }): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd[0], cmd.slice(1), { cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(resolveCommand(cmd[0], process.env), cmd.slice(1), { cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'] })
     let out = ''
     let err = ''
     let settled = false
