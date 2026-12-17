@@ -89,6 +89,18 @@ describe('detectPublished', () => {
     const doc = docFrom('toast-other')
     expect(xAdapter.detectPublished(task(), doc, new Set())).toBeNull()
   })
+  it('newer layout: finds the signed-in handle in the navigation and our new reply in the thread', () => {
+    const doc = docFrom('thread-new-layout')
+    const baseline = new Set(['https://x.com/alice/status/100', 'https://x.com/bob/status/150'])
+    expect(xAdapter.detectPublished(task(), doc, baseline)).toBe('https://x.com/me_user/status/222')
+  })
+  it('newer layout: our post already there before filling, or another author saying the same -> null', () => {
+    const doc = docFrom('thread-new-layout')
+    const all = new Set(['https://x.com/alice/status/100', 'https://x.com/bob/status/150', 'https://x.com/me_user/status/222'])
+    expect(xAdapter.detectPublished(task(), doc, all)).toBeNull()
+    doc.querySelector('nav a[href="/Me_User"]')!.setAttribute('href', '/someone_else')
+    expect(xAdapter.detectPublished(task(), doc, new Set())).toBeNull()
+  })
   it('baselineLinks captures existing status links, normalized', () => {
     const doc = docFrom('home-with-old-post')
     expect([...xAdapter.baselineLinks(doc)]).toEqual(['https://x.com/me_user/status/111'])

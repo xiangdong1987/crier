@@ -9,8 +9,8 @@ function setup(over: Partial<ReplyMenuDeps> = {}) {
     toast: vi.fn(async () => {}),
     draftReply: vi.fn(async () => ({ ok: true as const })),
     openTask: vi.fn(async () => ({ ok: true as const })),
-    fillHere: vi.fn(async () => false),
-    markOpened: vi.fn(async () => {}),
+    fillHere: vi.fn(async () => null as string[] | null),
+    adoptTab: vi.fn(async () => {}),
     newId: () => 'r1',
     ...over,
   } as ReplyMenuDeps & Record<string, ReturnType<typeof vi.fn>>
@@ -61,11 +61,11 @@ describe('reply menu', () => {
   })
 
   it("fills the reply right there when the right-click was on the post's own page", async () => {
-    const { d, menu } = setup({ fillHere: vi.fn(async () => true) })
+    const { d, menu } = setup({ fillHere: vi.fn(async () => ['https://x.com/bob/status/1']) })
     await menu.onClick(7)
     await menu.onDone({ type: 'draft_done', id: 'r1', ok: true, taskId: 't9', body: 'Nice one' })
     expect(d.fillHere).toHaveBeenCalledWith(7, TARGET.sourceUrl, 'Nice one')
-    expect(d.markOpened).toHaveBeenCalledWith('t9')
+    expect(d.adoptTab).toHaveBeenCalledWith(7, 't9', TARGET.sourceUrl, ['https://x.com/bob/status/1'])
     expect(d.openTask).not.toHaveBeenCalled()
     expect(d.toast).toHaveBeenLastCalledWith(7, expect.stringMatching(/send|发送/i))
   })
@@ -75,6 +75,6 @@ describe('reply menu', () => {
     await menu.onClick(7)
     await menu.onDone({ type: 'draft_done', id: 'r1', ok: true, taskId: 't9', body: 'Nice one' })
     expect(d.openTask).toHaveBeenCalledWith('t9')
-    expect(d.markOpened).not.toHaveBeenCalled()
+    expect(d.adoptTab).not.toHaveBeenCalled()
   })
 })

@@ -1,5 +1,5 @@
 import { browser } from 'wxt/browser'
-import { runOnPage } from '../content/runner'
+import { runOnPage, type RunnerDeps } from '../content/runner'
 import { showToast } from '../content/toast'
 import { fillReplyHere, trackContextTarget } from '../content/replyTarget'
 import { xAdapter } from '../platforms/x/adapter'
@@ -16,17 +16,7 @@ export default defineContentScript({
   runAt: 'document_idle',
   allFrames: false,
   main() {
-    // Right-click replies (X only): the background asks for the post under the last right-click and shows toasts here.
-    const readTarget = xAdapter.matches(location.href) ? trackContextTarget(document) : () => null
-    browser.runtime.onMessage.addListener((msg: { type?: string; text?: string; sourceUrl?: string }, _sender, sendResponse) => {
-      if (msg.type === 'crier:target') { sendResponse(readTarget()); return }
-      if (msg.type === 'crier:fillReply' && typeof msg.text === 'string' && typeof msg.sourceUrl === 'string') {
-        sendResponse(xAdapter.matches(location.href) && fillReplyHere(document, location.href, msg.sourceUrl, msg.text))
-        return
-      }
-      if (msg.type === 'crier:toast' && typeof msg.text === 'string') { showToast(msg.text); sendResponse(true) }
-    })
-    void runOnPage({
+    const deps: RunnerDeps = {
       claim: () => browser.runtime.sendMessage({ type: 'tab:claim' }),
       markFilled: async (baseline) => {
         await browser.runtime.sendMessage({ type: 'tab:filled', baseline })
@@ -44,6 +34,20 @@ export default defineContentScript({
       doc: document,
       now: () => Date.now(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    }
+    void runOnPage(deps)
+    // Right-click replies (X only): the background asks for the post under the last right-click and shows toasts here.
+    const readTarget = xAdapter.matches(location.href) ? trackContextTarget(document) : () => null
+    browser.runtime.onMessage.addListener((msg: { type?: string; text?: string; sourceUrl?: string }, _sender, sendResponse) => {
+      if (msg.type === 'crier:target') { sendResponse(readTarget()); return }
+      if (msg.type === 'crier:fillReply' && typeof msg.text === 'string' && typeof msg.sourceUrl === 'string') {
+        const filled = xAdapter.matches(location.href) && fillReplyHere(document, location.href, msg.sourceUrl, msg.text)
+        sendResponse(filled ? { baseline: [...xAdapter.baselineLinks(document)] } : null)
+        return
+      }
+      // The background bound this tab to the task it just filled here: watch for the post like a freshly opened tab.
+      if (msg.type === 'crier:watch') { void runOnPage(deps); sendResponse(true); return }
+      if (msg.type === 'crier:toast' && typeof msg.text === 'string') { showToast(msg.text); sendResponse(true) }
     })
   },
 })
