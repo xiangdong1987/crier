@@ -1,8 +1,13 @@
 import { z } from 'zod'
 import { StoredTaskSchema, bodyField, titleField, httpUrl, TASK_STATUSES, MAX_IMAGES, IMAGE_MIME, type StoredTask, type TaskStatus } from './task'
 
-/** The Crier extension's ID, pinned by the public key in its manifest. Only it may ask for a pairing code over HTTP. */
+/** The development build's ID, pinned by the public key in its manifest (load unpacked). */
 export const EXTENSION_ID = 'hffkcogcdjkdefihffnankihckimdpil'
+/**
+ * Crier builds that may ask for a pairing code over HTTP: the development build and the Chrome Web Store build
+ * (the store assigns its own ID; add it here once the listing exists).
+ */
+export const EXTENSION_IDS: readonly string[] = [EXTENSION_ID]
 /** HTTP path (POST) where the Crier extension fetches a pairing code without a terminal. */
 export const AUTO_PAIR_PATH = '/pair-code'
 

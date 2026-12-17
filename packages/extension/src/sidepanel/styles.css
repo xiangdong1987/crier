@@ -211,3 +211,7 @@ a { color: inherit; }
 .status-card { gap: 8px; }
 .status-row { display: flex; align-items: center; gap: 10px; min-height: 30px; }
 .status-text { font-weight: 500; }
+
+.advanced { margin-top: 18px; }
+.advanced > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.advanced[open] > summary { margin-bottom: 12px; }

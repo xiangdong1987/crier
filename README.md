@@ -23,14 +23,25 @@ Crier lets your local AI draft marketing posts and hand them to you for posting.
 
 ## Install
 
-Requirements: macOS or Linux, Node 20+, pnpm, Chrome.
+1. **Install the extension.** From the Chrome Web Store (listing coming soon), or download `crier-extension-<version>-dev.zip` from the [latest release](https://github.com/xiangdong1987/crier/releases/latest), unzip it, open `chrome://extensions`, turn on Developer mode, choose "Load unpacked" and select the unzipped folder.
+2. **Run one command** (needs Node 20+):
+
+   ```sh
+   npx -y crier-mcp setup
+   ```
+
+   It copies Crier to `~/.crier/app`, registers it with Claude Code, Codex and Cursor (whichever you have), starts it at login on macOS, and checks that the extension connects. The extension pairs by itself; there is no code to type.
+
+Upgrade: `npx -y crier-mcp@latest setup`. Remove: `npx -y crier-mcp uninstall` (your task history in `~/.crier` is kept).
+
+### From source
 
 ```sh
 pnpm install
 pnpm build
 ```
 
-Load the extension: open `chrome://extensions`, turn on Developer mode, choose "Load unpacked", and select `packages/extension/.output/chrome-mv3`. The extension ID is fixed (`hffkcogcdjkdefihffnankihckimdpil`) because the manifest carries a pinned key. The ID stays the same across reinstalls, but removing the extension deletes its stored key, so you must pair again after reinstalling.
+Load `packages/extension/.output/chrome-mv3` unpacked as above, then run `node packages/mcp/dist/cli.js setup`. The development build's ID is fixed (`hffkcogcdjkdefihffnankihckimdpil`) because its manifest carries a pinned key; the Chrome Web Store build (`pnpm --filter crier-extension zip:store`) has no key and gets its ID from the store.
 
 ## Pair the extension
 
@@ -39,27 +50,27 @@ Nothing to do in most cases: once your AI client has started `crier-mcp` (see be
 To pair by hand:
 
 ```sh
-node /path/to/crier/packages/mcp/dist/cli.js pair
+npx -y crier-mcp pair
 ```
 
 The command prints a 6-digit code that is valid for 10 minutes and works once. Open the Crier side panel, choose Pair, and enter the code. Other commands: `unpair`, `status`, `daemon` (run the daemon in the foreground).
 
 ## Connect your AI
 
-Replace `/path/to/crier` with the path to this repository.
+`setup` does this for you. To do it by hand instead:
 
 Claude Code:
 
 ```sh
-claude mcp add crier -- node /path/to/crier/packages/mcp/dist/cli.js
+claude mcp add crier -s user -- npx -y crier-mcp
 ```
 
 Codex (`~/.codex/config.toml`):
 
 ```toml
 [mcp_servers.crier]
-command = "node"
-args = ["/path/to/crier/packages/mcp/dist/cli.js"]
+command = "npx"
+args = ["-y", "crier-mcp"]
 ```
 
 Cursor (`~/.cursor/mcp.json`):
@@ -67,10 +78,7 @@ Cursor (`~/.cursor/mcp.json`):
 ```json
 {
   "mcpServers": {
-    "crier": {
-      "command": "node",
-      "args": ["/path/to/crier/packages/mcp/dist/cli.js"]
-    }
+    "crier": { "command": "npx", "args": ["-y", "crier-mcp"] }
   }
 }
 ```
@@ -165,6 +173,10 @@ node scripts/e2e-smoke.mjs
 ```
 
 The smoke test starts a real `crier-mcp` and daemon in a temporary `CRIER_HOME`, plays the extension with a WebSocket client, and walks one task from push to posted result. It cleans up after itself.
+
+## Releasing
+
+Versions come from commit messages (`feat:` → minor, `fix:` → patch while below 1.0). [release-please](https://github.com/googleapis/release-please) keeps a release PR open on `main` with the next version and changelog; merging it tags `vX.Y.Z`, creates the GitHub Release, publishes `crier-mcp` to npm (with provenance) and attaches the extension zips (`-dev` to load unpacked, `-store` for the Chrome Web Store). See [RELEASING.md](RELEASING.md) for the one-time setup.
 
 ## License
 

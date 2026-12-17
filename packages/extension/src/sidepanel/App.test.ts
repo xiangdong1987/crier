@@ -141,24 +141,26 @@ describe('side panel', () => {
     expect(w.get('[data-testid=offline]').text()).toContain('version mismatch')
   })
 
-  it('not paired: shows the setup guide; copy buttons write the pair command and the chosen AI client config', async () => {
+  it('not paired: shows the one setup command; manual configs are under Manual setup', async () => {
     reply([], { state: 'unpaired' })
     const w = await mountApp()
     expect(w.find('[data-testid=setup]').exists()).toBe(true)
     expect(w.find('[data-testid=pending]').exists()).toBe(false)
+    await w.get('[data-testid=copy-setup]').trigger('click')
+    expect(clipboard()).toHaveBeenLastCalledWith('npx -y crier-mcp setup')
+    expect(w.text()).toContain('Node 20')
+    expect(w.get('[data-testid=advanced]').element.hasAttribute('open')).toBe(false)
     await w.get('[data-testid=copy-pair]').trigger('click')
-    expect(clipboard()).toHaveBeenLastCalledWith('node /path/to/crier/packages/mcp/dist/cli.js pair')
+    expect(clipboard()).toHaveBeenLastCalledWith('npx -y crier-mcp pair')
     await w.get('[data-testid=copy-config]').trigger('click')
-    expect(clipboard()).toHaveBeenLastCalledWith('claude mcp add crier -- node /path/to/crier/packages/mcp/dist/cli.js')
+    expect(clipboard()).toHaveBeenLastCalledWith('claude mcp add crier -s user -- npx -y crier-mcp')
     await w.get('[data-testid=tab-codex]').trigger('click')
     await w.get('[data-testid=copy-config]').trigger('click')
-    expect(clipboard()).toHaveBeenLastCalledWith('[mcp_servers.crier]\ncommand = "node"\nargs = ["/path/to/crier/packages/mcp/dist/cli.js"]')
+    expect(clipboard()).toHaveBeenLastCalledWith('[mcp_servers.crier]\ncommand = "npx"\nargs = ["-y", "crier-mcp"]')
     await w.get('[data-testid=tab-cursor]').trigger('click')
     await w.get('[data-testid=copy-config]').trigger('click')
-    expect(JSON.parse(clipboard().mock.lastCall![0])).toEqual({
-      mcpServers: { crier: { command: 'node', args: ['/path/to/crier/packages/mcp/dist/cli.js'] } },
-    })
-    expect(w.text()).toContain('npx crier-mcp')
+    expect(JSON.parse(clipboard().mock.lastCall![0])).toEqual({ mcpServers: { crier: { command: 'npx', args: ['-y', 'crier-mcp'] } } })
+    expect(w.text()).not.toContain('/path/to/crier')
   })
 
   it('pairs from the side panel with a 6-digit code', async () => {

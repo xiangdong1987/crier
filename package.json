@@ -4,7 +4,10 @@
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
+  "packageManager": "pnpm@8.15.9",
   "scripts": {
     "test": "pnpm -r typecheck && pnpm -r test && vitest run && node scripts/e2e-smoke.mjs && node scripts/check-hygiene.mjs",
     "dev": "pnpm --filter crier-extension dev",

@@ -1,28 +1,53 @@
 {
   "name": "crier-mcp",
-  "private": true,
   "version": "0.1.0",
+  "description": "Local MCP server and daemon for Crier: your local AI drafts posts, the Crier Chrome extension fills them in, you press send.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xiangdong1987/crier.git",
+    "directory": "packages/mcp"
+  },
+  "homepage": "https://github.com/xiangdong1987/crier#readme",
+  "bugs": "https://github.com/xiangdong1987/crier/issues",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude",
+    "ai",
+    "social-media",
+    "chrome-extension"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "crier-mcp": "dist/cli.js"
+  },
+  "files": [
+    "dist/cli.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "build": "node build.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p ."
   },
-  "dependencies": {
+  "devDependencies": {
     "@crier/protocol": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "ws": "^8.23.3",
-    "zod": "^3.25.76"
-  },
-  "devDependencies": {
     "@types/node": "^20.19.0",
     "@types/ws": "^8.18.2",
     "esbuild": "^0.28.2",
     "typescript": "^5.9.3",
-    "vitest": "^3.2.7"
-  },
-  "bin": {
-    "crier-mcp": "dist/cli.js"
+    "vitest": "^3.2.7",
+    "ws": "^8.23.3",
+    "zod": "^3.25.76"
   }
 }
