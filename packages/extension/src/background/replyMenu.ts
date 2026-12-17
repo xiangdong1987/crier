@@ -10,10 +10,13 @@ export interface ReplyMenuDeps {
   toast(tabId: number, text: string): Promise<void>
   draftReply(req: ReplyTarget & { id: string }): Promise<{ ok: true } | { ok: false; error: string }>
   openTask(taskId: string): Promise<{ ok: true } | { ok: false; error: string }>
-  /** Fill the reply box in that tab when it is still the post's own page; false when it is not (or it failed). */
-  fillHere(tabId: number, sourceUrl: string, body: string): Promise<boolean>
-  /** Mark a task opened (the human has it in front of them). */
-  markOpened(taskId: string): Promise<void>
+  /**
+   * Fill the reply box in that tab when it is still the post's own page. Returns the post links on the page
+   * right after (the baseline for spotting the new reply), or null when it was not filled.
+   */
+  fillHere(tabId: number, sourceUrl: string, body: string): Promise<string[] | null>
+  /** Mark the task opened, bind the tab to it as filled, and have the page watch for the posted reply. */
+  adoptTab(tabId: number, taskId: string, sourceUrl: string, baseline: string[]): Promise<void>
   newId(): string
 }
 
@@ -42,8 +45,9 @@ export function createReplyMenu(d: ReplyMenuDeps) {
   async function onDone(m: DraftDone): Promise<void> {
     const from = asked.get(m.id)
     asked.delete(m.id)
-    if (m.ok && m.taskId && from && m.body && await d.fillHere(from.tabId, from.sourceUrl, m.body).catch(() => false)) {
-      await d.markOpened(m.taskId).catch(() => {})
+    const baseline = m.ok && m.taskId && from && m.body ? await d.fillHere(from.tabId, from.sourceUrl, m.body).catch(() => null) : null
+    if (baseline && m.taskId && from) {
+      await d.adoptTab(from.tabId, m.taskId, from.sourceUrl, baseline).catch(() => {})
       await d.toast(from.tabId, t('filled'))
       return
     }

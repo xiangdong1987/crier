@@ -116,9 +116,17 @@ export default defineBackground(() => {
     },
     draftReply: (req) => conn.draftReply(req),
     openTask: (id) => handle.openTask(id),
-    fillHere: async (tabId, sourceUrl, body) =>
-      (await browser.tabs.sendMessage(tabId, { type: 'crier:fillReply', sourceUrl, text: body })) === true,
-    markOpened: async (id) => { await source.markOpened(id); await refresh() },
+    fillHere: async (tabId, sourceUrl, body) => {
+      const r = (await browser.tabs.sendMessage(tabId, { type: 'crier:fillReply', sourceUrl, text: body })) as { baseline?: unknown } | null
+      return r && Array.isArray(r.baseline) ? (r.baseline as string[]) : null
+    },
+    adoptTab: async (tabId, taskId, sourceUrl, baseline) => {
+      await source.markOpened(taskId)
+      await refresh()
+      await bindings.bindTab(tabId, taskId, Date.now())
+      await bindings.markFilled(tabId, sourceUrl, baseline, Date.now())
+      await browser.tabs.sendMessage(tabId, { type: 'crier:watch' })
+    },
     newId: () => crypto.randomUUID(),
   })
   conn.onDraftDone((m) => void replyMenu.onDone(m).catch(() => {}))
