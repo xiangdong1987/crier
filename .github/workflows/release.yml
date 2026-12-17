@@ -20,6 +20,9 @@ jobs:
       - id: rp
         uses: googleapis/release-please-action@v4
         with:
+          # A PR opened with the default token does not trigger CI, so the required `test` check would never run
+          # on the release PR. A personal token (see RELEASING.md) fixes that; without one the default is used.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 

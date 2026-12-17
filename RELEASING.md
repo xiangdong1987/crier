@@ -25,4 +25,6 @@ Day to day there is nothing to do: merge pull requests with conventional titles 
 
 ### GitHub
 
-- Branch protection on `main`: pull requests only, and require the `test` check from CI.
+- Branch protection on `main`: pull requests only, and require the `test` check from CI (already on).
+- Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests" (already on).
+- Release PR needs CI to run: create a fine-grained personal access token for this repository with **Contents** and **Pull requests** read/write, and save it as the repository secret `RELEASE_PLEASE_TOKEN`. Without it the release PR is opened by the default token, CI does not run on it, and the required `test` check blocks the merge.
