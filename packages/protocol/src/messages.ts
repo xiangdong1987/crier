@@ -10,6 +10,8 @@ export type ExtToDaemon =
   | { type: 'posted'; id: string; url: string }
   /** Ask for image `index` of a task; answered with image_chunk messages. */
   | { type: 'image'; id: string; index: number }
+  /** Ask the local AI to draft a reply to a post the human right-clicked; `id` is the request id. */
+  | { type: 'draft_reply'; id: string; channel: 'x'; sourceUrl: string; author: string; text: string }
 
 export type DaemonToExt =
   | { type: 'paired'; key: string }
@@ -21,6 +23,10 @@ export type DaemonToExt =
   | { type: 'ack'; id: string; status: TaskStatus }
   /** One piece of an image, base64 `data`, in `seq` order; `last` marks the final piece. */
   | { type: 'image_chunk'; id: string; index: number; seq: number; last: boolean; mime: string; data: string }
+  /** A draft_reply was accepted; the result follows later as draft_done. */
+  | { type: 'draft_accepted'; id: string }
+  /** Sent on its own when drafting ends: the new task's id, or why it failed. */
+  | { type: 'draft_done'; id: string; ok: boolean; taskId?: string; error?: string }
 
 export const ExtToDaemonSchema: z.ZodType<ExtToDaemon> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('hello'), key: z.string() }),
@@ -30,6 +36,10 @@ export const ExtToDaemonSchema: z.ZodType<ExtToDaemon> = z.discriminatedUnion('t
   z.object({ type: z.literal('edit'), id: z.string(), body: bodyField, title: titleField.nullable().optional() }),
   z.object({ type: z.literal('posted'), id: z.string(), url: httpUrl }),
   z.object({ type: z.literal('image'), id: z.string(), index: z.number().int().min(0).max(MAX_IMAGES - 1) }),
+  z.object({
+    type: z.literal('draft_reply'), id: z.string().min(1).max(64), channel: z.literal('x'), sourceUrl: httpUrl,
+    author: z.string().max(100), text: z.string().trim().min(1).max(5000),
+  }),
 ])
 
 export const DaemonToExtSchema: z.ZodType<DaemonToExt> = z.discriminatedUnion('type', [
@@ -43,4 +53,6 @@ export const DaemonToExtSchema: z.ZodType<DaemonToExt> = z.discriminatedUnion('t
     type: z.literal('image_chunk'), id: z.string(), index: z.number().int().min(0).max(MAX_IMAGES - 1),
     seq: z.number().int().min(0), last: z.boolean(), mime: z.enum(Object.values(IMAGE_MIME) as [string, ...string[]]), data: z.string(),
   }),
+  z.object({ type: z.literal('draft_accepted'), id: z.string() }),
+  z.object({ type: z.literal('draft_done'), id: z.string(), ok: z.boolean(), taskId: z.string().optional(), error: z.string().optional() }),
 ])

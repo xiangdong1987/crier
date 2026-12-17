@@ -9,6 +9,7 @@ describe('message schemas', () => {
       { type: 'edit', id: '1', body: 'b' }, { type: 'edit', id: '1', body: 'b', title: null },
       { type: 'posted', id: '1', url: 'https://x.com/a/status/1' },
       { type: 'image', id: '1', index: 0 },
+      { type: 'draft_reply', id: 'r1', channel: 'x', sourceUrl: 'https://x.com/a/status/1', author: 'a', text: 'hello' },
     ]) expect(ExtToDaemonSchema.safeParse(m).success).toBe(true)
   })
   it('parses every daemon->ext message', () => {
@@ -20,6 +21,7 @@ describe('message schemas', () => {
       { type: 'snapshot', tasks: [task] }, { type: 'ping' },
       { type: 'error', code: 'bad_key', message: 'm' }, { type: 'error', code: 'bad_request', message: 'm', status: 'posted' }, { type: 'ack', id: '1', status: 'opened' },
       { type: 'image_chunk', id: '1', index: 0, seq: 0, last: true, mime: 'image/png', data: 'iVBORw0KGgo=' },
+      { type: 'draft_accepted', id: 'r1' }, { type: 'draft_done', id: 'r1', ok: true, taskId: 't' }, { type: 'draft_done', id: 'r1', ok: false, error: 'e' },
     ]) expect(DaemonToExtSchema.safeParse(m).success).toBe(true)
   })
   it('rejects bad posted url and bad edit', () => {
@@ -30,7 +32,14 @@ describe('message schemas', () => {
     expect(ExtToDaemonSchema.safeParse({ type: 'skip', id: '1', reason: 'a'.repeat(2000) }).success).toBe(true)
     expect(ExtToDaemonSchema.safeParse({ type: 'skip', id: '1', reason: 'a'.repeat(2001) }).success).toBe(false)
   })
-  it('protocol version is 2 (images)', () => expect(PROTOCOL_VERSION).toBe(2))
+  it('protocol version is 3 (right-click replies)', () => expect(PROTOCOL_VERSION).toBe(3))
+  it('rejects bad draft_reply messages', () => {
+    const ok = { type: 'draft_reply', id: 'r1', channel: 'x', sourceUrl: 'https://x.com/a/status/1', author: 'a', text: 'hi' }
+    expect(ExtToDaemonSchema.safeParse({ ...ok, sourceUrl: 'javascript:alert(1)' }).success).toBe(false)
+    expect(ExtToDaemonSchema.safeParse({ ...ok, channel: 'reddit' }).success).toBe(false)
+    expect(ExtToDaemonSchema.safeParse({ ...ok, text: '   ' }).success).toBe(false)
+    expect(ExtToDaemonSchema.safeParse({ ...ok, text: 'a'.repeat(5001) }).success).toBe(false)
+  })
   it('rejects bad image messages', () => {
     expect(ExtToDaemonSchema.safeParse({ type: 'image', id: '1', index: -1 }).success).toBe(false)
     expect(ExtToDaemonSchema.safeParse({ type: 'image', id: '1', index: 9 }).success).toBe(false)

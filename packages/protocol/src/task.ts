@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-export const PROTOCOL_VERSION = 2
+export const PROTOCOL_VERSION = 3
 
 export const CHANNELS = ['x', 'reddit', 'xiaohongshu', 'v2ex', 'hn'] as const
 export type Channel = (typeof CHANNELS)[number]
