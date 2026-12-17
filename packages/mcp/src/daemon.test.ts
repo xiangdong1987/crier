@@ -403,3 +403,109 @@ describe('robustness', () => {
     await stillAlive()
   })
 })
+
+describe('images', () => {
+  const XHS = { channel: 'xiaohongshu', kind: 'original', body: 'b', title: 't' }
+  const writeImg = (name: string, bytes: number) => {
+    const p = path.join(home, '..', `${path.basename(home)}-${name}`)
+    const buf = Buffer.alloc(bytes)
+    for (let i = 0; i < bytes; i++) buf[i] = i % 251
+    fs.writeFileSync(p, buf)
+    extraFiles.push(p)
+    return { p, buf }
+  }
+  const extraFiles: string[] = []
+  afterEach(() => { for (const f of extraFiles.splice(0)) fs.rmSync(f, { force: true }) })
+
+  it('copies images at push time and serves them in chunks after the original is gone', async () => {
+    await start()
+    const key = await pairExt()
+    const { e } = await helloExt(key)
+    const a = await agent()
+    const big = writeImg('big.png', 300 * 1024)
+    const small = writeImg('small.webp', 10)
+    const [r] = (await call(a, 'push', { tasks: [{ ...XHS, images: [big.p, small.p] }], agent: 'A' })).result
+    expect(r.ok).toBe(true)
+    const snap = await e.next('snapshot')
+    expect(snap.tasks.find((t: any) => t.id === r.id).imageCount).toBe(2)
+    const dir = path.join(home, 'images', r.id)
+    expect(fs.statSync(dir).mode & 0o777).toBe(0o700)
+    expect(fs.statSync(path.join(dir, '0.png')).mode & 0o777).toBe(0o600)
+    fs.rmSync(big.p)
+
+    e.send({ type: 'image', id: r.id, index: 0 })
+    const parts: Buffer[] = []
+    for (let seq = 0; ; seq++) {
+      const c = await e.next('image_chunk')
+      expect(c).toMatchObject({ id: r.id, index: 0, seq, mime: 'image/png' })
+      parts.push(Buffer.from(c.data, 'base64'))
+      if (c.last) break
+    }
+    expect(parts.length).toBe(3)
+    expect(Buffer.concat(parts).equals(big.buf)).toBe(true)
+
+    e.send({ type: 'image', id: r.id, index: 1 })
+    expect(await e.next('image_chunk')).toMatchObject({ index: 1, seq: 0, last: true, mime: 'image/webp' })
+  })
+
+  it('rejects missing, oversize and wrong-channel images per task; nothing is kept for rejected ones', async () => {
+    await start()
+    const a = await agent()
+    const ok = writeImg('ok.png', 10)
+    const huge = writeImg('huge.jpg', 10 * 1024 * 1024 + 1)
+    const res = (await call(a, 'push', { tasks: [
+      { ...XHS, images: [ok.p, path.join(home, 'nope.png')] },
+      { ...XHS, images: [huge.p] },
+      { channel: 'x', kind: 'original', body: 'b', images: [ok.p] },
+      { ...XHS, images: [ok.p], externalId: 'e1' },
+      { ...XHS, images: [ok.p], externalId: 'e1' },
+    ], agent: 'A' })).result
+    expect(res[0]).toEqual({ ok: false, reason: expect.stringMatching(/^images\[1\]: .*(not found|no such)/i) })
+    expect(res[1]).toEqual({ ok: false, reason: expect.stringMatching(/^images\[0\]: .*10 MB/) })
+    expect(res[2]).toEqual({ ok: false, reason: 'images are only supported for xiaohongshu' })
+    expect(res[3]).toMatchObject({ ok: true, duplicate: false })
+    expect(res[4]).toEqual({ ok: true, id: res[3].id, duplicate: true })
+    expect(fs.readdirSync(path.join(home, 'images'))).toEqual([res[3].id])
+  })
+
+  it('refuses images of unknown tasks, out-of-range indexes and finished tasks; finished tasks lose their images', async () => {
+    await start()
+    const key = await pairExt()
+    const { e } = await helloExt(key)
+    const a = await agent()
+    const img = writeImg('one.png', 10)
+    const [r] = (await call(a, 'push', { tasks: [{ ...XHS, images: [img.p] }], agent: 'A' })).result
+    e.send({ type: 'image', id: 'nope', index: 0 })
+    expect(await e.next('error')).toMatchObject({ code: 'bad_request', message: expect.stringMatching(/unknown task/) })
+    e.send({ type: 'image', id: r.id, index: 1 })
+    expect(await e.next('error')).toMatchObject({ message: expect.stringMatching(/has 1 image/) })
+    await call(a, 'cancel', { id: r.id })
+    e.send({ type: 'image', id: r.id, index: 0 })
+    expect(await e.next('error')).toMatchObject({ status: 'cancelled' })
+    for (let i = 0; i < 50 && fs.existsSync(path.join(home, 'images', r.id)); i++) await new Promise((res) => setTimeout(res, 10))
+    expect(fs.existsSync(path.join(home, 'images', r.id))).toBe(false)
+  })
+
+  it('a 21st task is refused without copying its images', async () => {
+    await start()
+    const a = await agent()
+    const img = writeImg('n.png', 10)
+    const tasks = [...Array.from({ length: 20 }, (_, i) => ({ ...TASK, body: `b${i}` })), { ...XHS, images: [img.p] }]
+    const res = (await call(a, 'push', { tasks, agent: 'A' })).result
+    expect(res).toHaveLength(21)
+    expect(res.slice(0, 20).every((r: any) => r.ok)).toBe(true)
+    expect(res[20]).toEqual({ ok: false, reason: 'Too many tasks in one call (max 20)' })
+    expect(fs.existsSync(path.join(home, 'images')) ? fs.readdirSync(path.join(home, 'images')) : []).toEqual([])
+  })
+
+  it('loads a tasks file written before images existed', async () => {
+    const legacy = { id: 'old', agent: 'A', channel: 'x', kind: 'original', body: 'b', title: null, community: null, sourceUrl: null,
+      sourceSummary: null, reason: null, externalId: null, status: 'pending', createdAt: new Date(clock).toISOString(),
+      updatedAt: new Date(clock).toISOString(), expiresAt: new Date(clock + 3_600_000).toISOString(),
+      postedUrl: null, postedAt: null, finalBody: null, finalTitle: null, skipReason: null }
+    fs.writeFileSync(path.join(home, 'tasks.json'), JSON.stringify({ version: 1, tasks: [legacy] }))
+    await start()
+    const a = await agent()
+    expect((await call(a, 'list', {})).result).toEqual([expect.objectContaining({ id: 'old', imageCount: 0 })])
+  })
+})

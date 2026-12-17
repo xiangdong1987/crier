@@ -9,7 +9,9 @@ const ABOUT = 'Crier is a local outbox: you draft posts, a human reviews them in
 
 const RULES = 'Rules: reply tasks need sourceUrl (the post being replied to). ' +
   'Reddit originals need title and community (subreddit name without r/). ' +
-  'Xiaohongshu and V2EX originals need title.'
+  'Xiaohongshu and V2EX originals need title. ' +
+  'Xiaohongshu tasks may carry images: 1 to 9 absolute local paths (png, jpg, jpeg or webp, at most 10 MB each), uploaded for the human; ' +
+  'without images Crier makes a text-card cover from the title.'
 
 // Field shapes only; the daemon does the authoritative validation and answers per task.
 const TaskInputShape = z.object({
@@ -23,6 +25,7 @@ const TaskInputShape = z.object({
   reason: z.string().optional().describe('Why this is worth posting, shown to the human'),
   expiresAt: z.string().optional().describe('ISO 8601 time after which the task expires (default: 48 h for replies, 7 days for originals)'),
   externalId: z.string().optional().describe('Your own id for deduplication; pushing the same externalId again returns the existing task'),
+  images: z.array(z.string()).optional().describe('Xiaohongshu only: 1 to 9 absolute paths of local png/jpg/jpeg/webp images (max 10 MB each); copied at push time'),
 })
 
 function ok(value: unknown): CallToolResult {

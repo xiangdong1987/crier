@@ -26,6 +26,7 @@ function setup(source: Partial<TaskSource> = {}, tasks: StoredTask[] = [opened('
     pair: vi.fn(async () => ({ ok: true })),
     unpair: vi.fn(async () => {}),
     lastError: vi.fn(() => null as 'version_mismatch' | null),
+    fetchImage: vi.fn(async (_id: string, _i: number) => ({ ok: true as const, mime: 'image/png', chunks: ['AA=='] })),
   }
   let now = 1000
   const handle = createMessageHandler({
@@ -74,6 +75,24 @@ describe('task:open', () => {
 })
 
 const onX = (id: number, url = 'https://x.com/home') => ({ tab: { id }, url })
+
+describe('tab:image', () => {
+  const onXhs = (tabId: number) => ({ tab: { id: tabId }, url: 'https://creator.xiaohongshu.com/publish/publish?from=menu&target=image' })
+  const xhs = (n: number): StoredTask => ({ ...task('t1', 'xiaohongshu'), status: 'opened', title: 't', imageCount: n })
+  it('fetches an image of the bound task from the daemon', async () => {
+    const s = setup({}, [xhs(2)])
+    await s.bindings.bindTab(42, 't1', 1000)
+    expect(await s.raw({ type: 'tab:image', index: 1 }, onXhs(42))).toEqual({ ok: true, mime: 'image/png', chunks: ['AA=='] })
+    expect(s.conn.fetchImage).toHaveBeenCalledWith('t1', 1)
+  })
+  it('refuses unbound tabs and indexes past the image count without asking the daemon', async () => {
+    const s = setup({}, [xhs(1)])
+    expect(await s.raw({ type: 'tab:image', index: 0 }, onXhs(7))).toEqual({ ok: false, error: 'No task for this tab' })
+    await s.bindings.bindTab(42, 't1', 1000)
+    expect(await s.raw({ type: 'tab:image', index: 1 }, onXhs(42))).toEqual({ ok: false, error: 'No such image' })
+    expect(s.conn.fetchImage).not.toHaveBeenCalled()
+  })
+})
 
 describe('tab:claim', () => {
   it('returns null for unbound tabs', async () => {

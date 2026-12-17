@@ -16,6 +16,7 @@ function setup(opts: { task?: StoredTask | null; deadline?: number; html?: strin
     markFilled: vi.fn(async (_b: string[]) => {}),
     report: vi.fn(async (_url: string) => true),
     copy: vi.fn(async (_text: string) => {}),
+    image: vi.fn(async (_i: number) => null),
     toast: vi.fn((_m: string) => {}),
     doc: document,
     now: () => t,

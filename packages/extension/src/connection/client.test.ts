@@ -9,7 +9,7 @@ const stored = (id: string, status: StoredTask['status'] = 'pending'): StoredTas
   id, agent: 'Claude Code', channel: 'x', kind: 'original', body: `body ${id}`, title: null, community: null,
   sourceUrl: null, sourceSummary: null, reason: null, externalId: null, status,
   createdAt: '2026-12-16T00:00:00.000Z', updatedAt: '2026-12-16T00:00:00.000Z', expiresAt: '2030-01-01T00:00:00.000Z',
-  postedUrl: null, postedAt: null, finalBody: null, finalTitle: null, skipReason: null,
+  postedUrl: null, postedAt: null, finalBody: null, finalTitle: null, skipReason: null, imageCount: 0,
 })
 
 /** A fake daemon listening on one port; every other port refuses the connection. */
@@ -67,6 +67,14 @@ class FakeWS implements WebSocketLike {
         if (m.code !== daemon.code) { this.push({ type: 'error', code: 'bad_code', message: 'wrong' }); this.serverClose(); return }
         this.push({ type: 'paired', key: daemon.key })
         this.serverClose()
+        return
+      case 'image':
+        if (!daemon.replies) return
+        if (m.id === 'missing') { this.push({ type: 'error', code: 'bad_request', message: 'unknown task missing' }); return }
+        this.push({ type: 'snapshot', tasks: daemon.tasks })
+        this.push({ type: 'image_chunk', id: m.id, index: 0, seq: 0, last: false, mime: 'image/png', data: 'AAEC' })
+        this.push({ type: 'ping' })
+        this.push({ type: 'image_chunk', id: m.id, index: 0, seq: 1, last: true, mime: 'image/png', data: 'AwQ=' })
         return
       default:
         if (!daemon.replies) return
@@ -329,6 +337,37 @@ describe('daemon connection', () => {
     expect(daemon.live).toHaveLength(0)
     await flush()
     expect(s.conn.state()).toBe('connected') // reconnected immediately
+  })
+
+  it('fetchImage collects the chunks in order; a daemon error is returned; it queues behind actions', async () => {
+    const s = await connected()
+    const [a, img, bad] = await Promise.all([
+      s.conn.send({ type: 'open', id: 'a' }),
+      s.conn.fetchImage('a', 0),
+      s.conn.fetchImage('missing', 0),
+    ])
+    expect(a).toEqual({ ok: true, status: 'opened' })
+    expect(img).toEqual({ ok: true, mime: 'image/png', chunks: ['AAEC', 'AwQ='] })
+    expect(bad).toEqual({ ok: false, error: 'unknown task missing' })
+  })
+
+  it('an out-of-order or foreign image chunk breaks the connection', async () => {
+    const s = await connected()
+    daemon.replies = false
+    const p = s.conn.fetchImage('a', 0)
+    await flush()
+    daemon.live[0].push({ type: 'image_chunk', id: 'a', index: 0, seq: 1, last: true, mime: 'image/png', data: 'AA==' })
+    expect(await p).toEqual({ ok: false, error: 'disconnected' })
+    expect(daemon.live).toHaveLength(0)
+  })
+
+  it('an image chunk arriving while an action waits breaks the connection', async () => {
+    const s = await connected()
+    daemon.replies = false
+    const p = s.conn.send({ type: 'open', id: 'a' })
+    await flush()
+    daemon.live[0].push({ type: 'image_chunk', id: 'a', index: 0, seq: 0, last: true, mime: 'image/png', data: 'AA==' })
+    expect(await p).toEqual({ ok: false, error: 'disconnected' })
   })
 
   it('a daemon error reply is still matched FIFO to the in-flight request', async () => {

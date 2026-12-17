@@ -18,6 +18,7 @@ function deps(deadline = 600_000, claimed: { filled?: boolean; baseline?: string
     markFilled: vi.fn(async (_b: string[]) => {}),
     report: vi.fn(async (_u: string) => true),
     copy: vi.fn(async (_s: string) => {}),
+    image: vi.fn(async (_i: number) => ({ mime: 'image/png', chunks: ['AA=='] }) as { mime: string; chunks: string[] } | null),
     toast: vi.fn((_m: string) => {}),
     doc: document,
     now: () => t,
@@ -90,6 +91,47 @@ describe('runOnPage with a fillable page', () => {
     } finally {
       delete a.waitHint
     }
+  })
+
+  it('runs prepare first and hands its options to fill', async () => {
+    const a = adapter as typeof adapter & { prepare?: unknown }
+    a.prepare = vi.fn(async (_t: unknown, ctx: { image(i: number): Promise<unknown> }) => {
+      expect(await ctx.image(0)).toEqual({ mime: 'image/png', chunks: ['AA=='] })
+      return { ok: true, replaceBody: 'card' }
+    })
+    try {
+      adapter.fill.mockResolvedValue({ filled: true, missingTitle: false })
+      adapter.detectPublished.mockReturnValue(null)
+      const d = deps(3000)
+      await runOnPage(d)
+      expect(a.prepare).toHaveBeenCalledTimes(1)
+      expect(d.image).toHaveBeenCalledWith(0)
+      expect(adapter.fill).toHaveBeenCalledWith(task, document, { replaceBody: 'card' })
+    } finally {
+      delete a.prepare
+    }
+  })
+
+  it('a failed or throwing prepare shows the failure hint once, then waits for the inputs as usual', async () => {
+    const a = adapter as typeof adapter & { prepare?: unknown; waitHint?: string; prepareFailHint?: string }
+    a.waitHint = 'xhsUploadFirst'
+    a.prepareFailHint = 'xhsAutoImageFailed'
+    for (const prepare of [vi.fn(async () => ({ ok: false })), vi.fn(async () => { throw new Error('page changed') })]) {
+      a.prepare = prepare
+      let calls = 0
+      adapter.fill.mockImplementation(async () => (++calls > 3 ? { filled: true, missingTitle: false } : { filled: false, missingTitle: false }))
+      adapter.detectPublished.mockReturnValue(null)
+      const d = deps(3000)
+      await runOnPage(d)
+      const toasts = d.toast.mock.calls.map((c) => c[0])
+      expect(toasts[0]).toMatch(/Could not add images automatically/)
+      expect(toasts[1]).toMatch(/press send yourself/)
+      expect(toasts).toHaveLength(2)
+      expect(adapter.fill.mock.calls.at(-1)).toEqual([task, document, {}])
+    }
+    delete a.prepare
+    delete a.waitHint
+    delete a.prepareFailHint
   })
 
   it('never rejects, even when the background is unreachable', async () => {

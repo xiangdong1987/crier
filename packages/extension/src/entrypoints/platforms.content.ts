@@ -24,6 +24,10 @@ export default defineContentScript({
         return !!(r && r.ok)
       },
       copy: (text) => navigator.clipboard.writeText(text),
+      image: async (index) => {
+        const r = await browser.runtime.sendMessage({ type: 'tab:image', index })
+        return r && r.ok ? { mime: r.mime, chunks: r.chunks } : null
+      },
       toast: (m) => showToast(m),
       doc: document,
       now: () => Date.now(),

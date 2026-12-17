@@ -4,11 +4,12 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
-import { ExtToDaemonSchema, PROTOCOL_VERSION, TASK_STATUSES, type DaemonToExt, type ExtToDaemon, type TaskStatus } from '@crier/protocol'
+import { ExtToDaemonSchema, PROTOCOL_VERSION, TASK_STATUSES, validateTaskInput, type DaemonToExt, type ExtToDaemon, type TaskStatus } from '@crier/protocol'
 import { z } from 'zod'
 import { writeJsonAtomic } from './paths.ts'
 import { Pairing, EXTENSION_ID_RE } from './pairing.ts'
 import { TaskStore } from './store.ts'
+import { CHUNK_BYTES, dropImages, pruneImages, readImage, stageImages } from './images.ts'
 
 export interface DaemonHandle {
   port: number
@@ -26,6 +27,7 @@ const MAX_UNAUTHED_EXT = 8
 const SWEEP_MS = 60_000
 const EXT_PREFIX = 'chrome-extension://'
 const SNAPSHOT_RECENT_MS = 24 * 3_600_000
+const MAX_PUSH = 20
 
 const AgentRequest = z.object({
   id: z.union([z.string(), z.number()]),
@@ -84,7 +86,67 @@ export async function startDaemon(opts: {
       tasks: store.list().filter((t) => t.status === 'pending' || t.status === 'opened' || Date.parse(t.updatedAt) >= cutoff),
     }
   }
-  const unsubscribe = store.onChange(() => { if (ext) send(ext, snapshot()) })
+  // Image folders live only while their task is open; ids being staged by a push are kept too.
+  const staging = new Set<string>()
+  const prune = () => {
+    const keep = new Set([...staging, ...store.list(['pending', 'opened']).map((t) => t.id)])
+    return pruneImages(home, keep).catch((e) => process.stderr.write(`crier: could not prune images: ${(e as Error).message}\n`))
+  }
+  const unsubscribe = store.onChange(() => {
+    if (ext) send(ext, snapshot())
+    void prune()
+  })
+  void prune()
+
+  /** Validate every task, copy the images of valid ones, then store them; per-task results stay in order. */
+  async function pushTasks(tasks: unknown[], agent: string) {
+    const ids: (string | undefined)[] = []
+    const early: ({ ok: false; reason: string } | null)[] = []
+    for (const [i, raw] of tasks.entries()) {
+      if (i >= MAX_PUSH) { ids.push(undefined); early.push({ ok: false, reason: `Too many tasks in one call (max ${MAX_PUSH})` }); continue }
+      const v = validateTaskInput(raw, now())
+      if (!v.ok || !v.task.images) { ids.push(undefined); early.push(null); continue }
+      const id = crypto.randomUUID()
+      staging.add(id)
+      const r = await stageImages(home, id, v.task.images)
+      ids.push(r.ok ? id : undefined)
+      early.push(r.ok ? null : r)
+      if (!r.ok) staging.delete(id)
+    }
+    try {
+      const pushIdx = tasks.map((_, i) => i).filter((i) => !early[i])
+      const stored = await store.push(pushIdx.map((i) => tasks[i]), agent, pushIdx.map((i) => ids[i]))
+      const results = tasks.map((_, i) => early[i] ?? stored[pushIdx.indexOf(i)])
+      // Staged folders of tasks that were not stored under that id (duplicate, save failure) are dropped.
+      for (const [i, id] of ids.entries()) {
+        const r = results[i]
+        if (id && !(r.ok && r.id === id && !r.duplicate)) await dropImages(home, id)
+      }
+      return results
+    } finally {
+      for (const id of ids) if (id) staging.delete(id)
+    }
+  }
+
+  async function sendImage(ws: WebSocket, id: string, index: number) {
+    const t = store.list().find((x) => x.id === id)
+    if (!t) { send(ws, { type: 'error', code: 'bad_request', message: `unknown task ${id}` }); return }
+    if (t.status !== 'pending' && t.status !== 'opened') {
+      send(ws, { type: 'error', code: 'bad_request', message: `task ${id} is ${t.status}; its images are gone`, status: t.status })
+      return
+    }
+    if (index >= t.imageCount) {
+      send(ws, { type: 'error', code: 'bad_request', message: `task ${id} has ${t.imageCount} image(s)`, status: t.status })
+      return
+    }
+    const img = await readImage(home, id, index)
+    if (!img) { send(ws, { type: 'error', code: 'bad_request', message: `image ${index} of task ${id} is missing`, status: t.status }); return }
+    const total = Math.max(1, Math.ceil(img.data.length / CHUNK_BYTES))
+    for (let seq = 0; seq < total; seq++) {
+      const data = img.data.subarray(seq * CHUNK_BYTES, (seq + 1) * CHUNK_BYTES).toString('base64')
+      send(ws, { type: 'image_chunk', id, index, seq, last: seq === total - 1, mime: img.mime, data })
+    }
+  }
 
   // ---------- /ext ----------
   async function handleExtAction(ws: WebSocket, m: ExtToDaemon) {
@@ -95,6 +157,7 @@ export async function startDaemon(opts: {
       case 'skip': r = await store.transition(m.id, (target = 'skipped'), { skipReason: m.reason ?? null }); break
       case 'posted': r = await store.transition(m.id, (target = 'posted'), { postedUrl: m.url }); break
       case 'edit': r = await store.edit(m.id, m.body, m.title); break
+      case 'image': await sendImage(ws, m.id, m.index); return
       default:
         send(ws, { type: 'error', code: 'bad_request', message: `unexpected ${m.type} after hello` })
         return
@@ -206,7 +269,7 @@ export async function startDaemon(opts: {
     switch (method) {
       case 'push': {
         const { tasks, agent } = z.object({ tasks: z.array(z.unknown()), agent: z.string().min(1).max(100) }).parse(p)
-        return store.push(tasks, agent)
+        return pushTasks(tasks, agent)
       }
       case 'list': return store.list(Statuses.parse(p.statuses) as TaskStatus[] | undefined)
       case 'results': {

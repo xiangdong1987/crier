@@ -1,7 +1,7 @@
 import { t } from '../i18n'
 import type { StoredTask } from '@crier/protocol'
 import { adapterFor } from '../platforms'
-import type { FillResult, PlatformAdapter } from '../platforms/types'
+import type { FillOptions, FillResult, PlatformAdapter } from '../platforms/types'
 
 export interface Claimed {
   task: StoredTask | null
@@ -17,6 +17,8 @@ export interface RunnerDeps {
   markFilled(baseline: string[]): Promise<void>
   report(url: string): Promise<boolean>
   copy(text: string): Promise<void>
+  /** Image `index` of this tab's task, from the daemon via the background; null on failure. */
+  image(index: number): Promise<{ mime: string; chunks: string[] } | null>
   toast(message: string): void
   doc: Document
   now(): number
@@ -31,9 +33,9 @@ const POLL_MS = 2000
 
 const NOT_FILLED: FillResult = { filled: false, missingTitle: false }
 
-async function tryFill(adapter: PlatformAdapter, task: StoredTask, doc: Document): Promise<FillResult> {
+async function tryFill(adapter: PlatformAdapter, task: StoredTask, doc: Document, opts: FillOptions): Promise<FillResult> {
   try {
-    return await adapter.fill(task, doc)
+    return await adapter.fill(task, doc, opts)
   } catch {
     return NOT_FILLED
   }
@@ -44,11 +46,26 @@ async function fillOnce(d: RunnerDeps, adapter: PlatformAdapter, task: StoredTas
   let filled = false
   let missingTitle = false
   if (!adapter.copyOnly) {
+    let opts: FillOptions = {}
+    let hinted = false
+    if (adapter.prepare) {
+      let ok = false
+      try {
+        const { ok: prepared, ...rest } = await adapter.prepare(task, { doc: d.doc, image: d.image, toast: d.toast, now: d.now, sleep: d.sleep })
+        ok = prepared
+        if (ok) opts = rest
+      } catch {
+        ok = false
+      }
+      if (!ok && adapter.prepareFailHint) {
+        d.toast(t(adapter.prepareFailHint))
+        hinted = true
+      }
+    }
     const start = d.now()
     const waitMs = adapter.waitHint ? Infinity : WAIT_INPUT_MS
-    let hinted = false
     for (;;) {
-      const r = await tryFill(adapter, task, d.doc)
+      const r = await tryFill(adapter, task, d.doc, opts)
       if (r.filled) {
         filled = true
         missingTitle = r.missingTitle

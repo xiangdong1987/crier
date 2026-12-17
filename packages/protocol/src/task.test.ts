@@ -90,3 +90,32 @@ describe('normalizeTaskInput / toResult', () => {
     expect(normalizeTaskInput((r as any).task, now, 'a', 'i').expiresAt).toBe('2027-01-01T00:00:00.000Z')
   })
 })
+
+describe('images', () => {
+  const xhs = { channel: 'xiaohongshu', kind: 'original', body: 'b', title: 't' }
+  it('accepts 1..9 absolute png/jpg/jpeg/webp paths on xiaohongshu', () => {
+    const r = validateTaskInput({ ...xhs, images: ['/a/1.png', '/a/2.JPG', '/a/3.jpeg', 'C:\\pics\\4.webp'] })
+    expect(r.ok).toBe(true)
+  })
+  it('rejects images on other channels', () => {
+    const r = validateTaskInput({ channel: 'x', kind: 'original', body: 'b', images: ['/a/1.png'] })
+    expect(r).toEqual({ ok: false, reason: 'images are only supported for xiaohongshu' })
+  })
+  it('rejects relative paths, other formats, empty and more than 9', () => {
+    expect(validateTaskInput({ ...xhs, images: ['pics/1.png'] })).toEqual({ ok: false, reason: 'images[0]: must be an absolute path' })
+    expect(validateTaskInput({ ...xhs, images: ['/a/1.png', '/a/2.gif'] })).toEqual({ ok: false, reason: 'images[1]: only png, jpg, jpeg or webp' })
+    reject({ ...xhs, images: [] })
+    reject({ ...xhs, images: Array.from({ length: 10 }, (_, i) => `/a/${i}.png`) })
+  })
+  it('normalize stores only the image count', () => {
+    const now = new Date('2026-12-17T00:00:00Z')
+    const v = validateTaskInput({ ...xhs, images: ['/a/1.png', '/a/2.png'] })
+    if (!v.ok) throw new Error(v.reason)
+    const t = normalizeTaskInput(v.task, now, 'A', 'id1')
+    expect(t.imageCount).toBe(2)
+    expect('images' in t).toBe(false)
+    const plain = validateTaskInput(xhs)
+    if (!plain.ok) throw new Error(plain.reason)
+    expect(normalizeTaskInput(plain.task, now, 'A', 'id2').imageCount).toBe(0)
+  })
+})

@@ -41,7 +41,8 @@ export class TaskStore {
       try {
         const parsed = JSON.parse(raw)
         if (!parsed || !Array.isArray(parsed.tasks)) throw new Error('bad shape')
-        tasks = parsed.tasks.map((t: unknown) => StoredTaskSchema.parse(t))
+        // Files written before images existed lack imageCount.
+        tasks = parsed.tasks.map((t: unknown) => StoredTaskSchema.parse(t && typeof t === 'object' && !('imageCount' in t) ? { ...t, imageCount: 0 } : t))
       } catch (e) {
         const aside = `${file}.corrupt-${now().getTime()}`
         try {
@@ -90,7 +91,8 @@ export class TaskStore {
     return this.chain
   }
 
-  push(inputs: unknown[], agent: string): Promise<PushResult[]> {
+  /** `ids[i]`, when given, becomes the id of a new task from `inputs[i]` (the daemon pre-assigns ids for staged images). */
+  push(inputs: unknown[], agent: string, ids: (string | undefined)[] = []): Promise<PushResult[]> {
     return this.enqueue<PushResult[]>(
       (draft) => {
         const results: PushResult[] = []
@@ -105,7 +107,7 @@ export class TaskStore {
           const ext = v.task.externalId
           const dup = ext ? draft.find((t) => t.externalId === ext) : undefined
           if (dup) { results.push({ ok: true, id: dup.id, duplicate: true }); return }
-          const task = normalizeTaskInput(v.task, this.now(), agent, crypto.randomUUID())
+          const task = normalizeTaskInput(v.task, this.now(), agent, ids[i] ?? crypto.randomUUID())
           draft.push(task)
           changed = true
           results.push({ ok: true, id: task.id, duplicate: false })

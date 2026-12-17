@@ -15,6 +15,8 @@ export type Msg =
   | { type: 'tab:claim' }
   | { type: 'tab:filled'; baseline: string[] }
   | { type: 'tab:published'; url: string }
+  /** Content script asks for image `index` of its tab's task (Xiaohongshu upload). */
+  | { type: 'tab:image'; index: number }
   | { type: 'conn:state' }
   | { type: 'conn:pair'; code: string }
   | { type: 'conn:unpair' }
@@ -27,7 +29,7 @@ export interface Sender {
 
 export interface HandlerDeps {
   source: TaskSource
-  conn: Pick<DaemonConnection, 'state' | 'lastError' | 'connect' | 'pair' | 'unpair'>
+  conn: Pick<DaemonConnection, 'state' | 'lastError' | 'connect' | 'pair' | 'unpair' | 'fetchImage'>
   getSnapshot(): Promise<Snapshot>
   /** Make sure the daemon connection is up and the latest snapshot is stored. */
   refresh(): Promise<void>
@@ -156,6 +158,12 @@ export function createMessageHandler(d: HandlerDeps) {
         await d.bindings.unbindTab(tabId)
         await d.refresh()
         return { ok: true }
+      }
+      case 'tab:image': {
+        const bound = await boundTask(sender)
+        if (!bound) return { ok: false, error: 'No task for this tab' }
+        if (!Number.isInteger(msg.index) || msg.index < 0 || msg.index >= bound.task.imageCount) return { ok: false, error: 'No such image' }
+        return d.conn.fetchImage(bound.task.id, msg.index)
       }
       case 'conn:state':
         void d.conn.connect().catch(() => {})

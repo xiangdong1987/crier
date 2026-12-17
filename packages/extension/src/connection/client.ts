@@ -11,6 +11,8 @@ export type ConnState = 'unpaired' | 'connecting' | 'connected' | 'offline' | 'b
 /** Why the connection is offline although a daemon answered. */
 export type ConnError = 'version_mismatch'
 export type SendResult = { ok: true; status: TaskStatus } | { ok: false; error: string }
+/** An image as the daemon sent it: base64 pieces in order (each decodes on its own). */
+export type ImageResult = { ok: true; mime: string; chunks: string[] } | { ok: false; error: string }
 /** Errors produced locally (not by the daemon); the request may be retried. */
 export const TRANSIENT_ERRORS = new Set(['offline', 'timeout', 'disconnected'])
 
@@ -42,6 +44,7 @@ export interface DaemonConnection {
   pair(code: string): Promise<{ ok: boolean; error?: string }>
   unpair(): Promise<void>
   send(msg: ExtToDaemon): Promise<SendResult>
+  fetchImage(id: string, index: number): Promise<ImageResult>
   onSnapshot(fn: (tasks: StoredTask[]) => void): () => void
   onState(fn: (s: ConnState) => void): () => void
 }
@@ -79,7 +82,8 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
   let connectingGen = -1
   let cancelReconnect: (() => void) | null = null
   let queue: Promise<unknown> = Promise.resolve()
-  let waiter: { id?: string; reply(m: DaemonToExt): void; fail(error: string): void } | null = null
+  /** `accept` returns 'done' (waiter finished), 'more' (keep waiting) or 'bad' (reply out of step). */
+  let waiter: { id?: string; accept(m: DaemonToExt): 'done' | 'more' | 'bad'; fail(error: string): void } | null = null
   const snapshotFns = new Set<(tasks: StoredTask[]) => void>()
   const stateFns = new Set<(s: ConnState) => void>()
 
@@ -154,16 +158,12 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
   function handle(m: DaemonToExt) {
     if (m.type === 'snapshot') {
       for (const fn of snapshotFns) fn(m.tasks)
-    } else if (m.type === 'ack' || m.type === 'error') {
+    } else if (m.type === 'ack' || m.type === 'error' || m.type === 'image_chunk') {
       const w = waiter
       if (!w) return
-      if (m.type === 'ack' && w.id !== undefined && m.id !== w.id) {
-        // Out-of-step reply: the pairing of requests and replies can no longer be trusted. Start over.
-        if (ws) breakSocket(ws)
-        return
-      }
-      waiter = null
-      w.reply(m)
+      const verdict = m.type !== 'error' && w.id !== undefined && m.id !== w.id ? 'bad' : w.accept(m)
+      // Out-of-step reply: the pairing of requests and replies can no longer be trusted. Start over.
+      if (verdict === 'bad') { if (ws) breakSocket(ws) } else if (verdict === 'done' && waiter === w) waiter = null
     }
   }
 
@@ -300,31 +300,29 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
     setState('unpaired')
   }
 
-  function send(msg: ExtToDaemon): Promise<SendResult> {
-    const run = (): Promise<SendResult> =>
+  /**
+   * Send `msg` and feed replies to `accept` until it says done. One request at a time (FIFO);
+   * a lost reply times out and drops the socket, since a late reply could be mis-paired with the next request.
+   */
+  function exchange<T>(msg: ExtToDaemon, accept: (m: DaemonToExt, finish: (v: T) => void) => 'done' | 'more' | 'bad', failed: (error: string) => T): Promise<T> {
+    const run = (): Promise<T> =>
       new Promise((resolve) => {
         const sock = ws
         if (!sock || st !== 'connected') {
-          resolve({ ok: false, error: 'offline' })
+          resolve(failed('offline'))
           return
         }
         const cancel = d.setTimer(() => {
           if (waiter !== w) return
           waiter = null
-          resolve({ ok: false, error: 'timeout' })
-          breakSocket(sock) // a reply may still arrive late; start over rather than mis-pair it with the next request
+          resolve(failed('timeout'))
+          breakSocket(sock)
         }, SEND_TIMEOUT_MS)
+        const finish = (v: T) => { cancel(); resolve(v) }
         const w = {
           id: 'id' in msg ? msg.id : undefined,
-          reply(m: DaemonToExt) {
-            cancel()
-            if (m.type === 'ack') resolve({ ok: true, status: m.status })
-            else resolve({ ok: false, error: m.type === 'error' ? m.message : 'unexpected reply' })
-          },
-          fail(error: string) {
-            cancel()
-            resolve({ ok: false, error })
-          },
+          accept: (m: DaemonToExt) => accept(m, finish),
+          fail: (error: string) => finish(failed(error)),
         }
         waiter = w
         try {
@@ -339,6 +337,29 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
     return p
   }
 
+  function send(msg: ExtToDaemon): Promise<SendResult> {
+    return exchange<SendResult>(msg, (m, finish) => {
+      if (m.type === 'ack') finish({ ok: true, status: m.status })
+      else if (m.type === 'error') finish({ ok: false, error: m.message })
+      else return 'bad'
+      return 'done'
+    }, (error) => ({ ok: false, error }))
+  }
+
+  function fetchImage(id: string, index: number): Promise<ImageResult> {
+    const chunks: string[] = []
+    let mime = ''
+    return exchange<ImageResult>({ type: 'image', id, index }, (m, finish) => {
+      if (m.type === 'error') { finish({ ok: false, error: m.message }); return 'done' }
+      if (m.type !== 'image_chunk' || m.index !== index || m.seq !== chunks.length || (mime && m.mime !== mime)) return 'bad'
+      mime = m.mime
+      chunks.push(m.data)
+      if (!m.last) return 'more'
+      finish({ ok: true, mime, chunks })
+      return 'done'
+    }, (error) => ({ ok: false, error }))
+  }
+
   return {
     state: () => st,
     lastError: () => lastError,
@@ -346,6 +367,7 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
     pair,
     unpair,
     send,
+    fetchImage,
     onSnapshot(fn) {
       snapshotFns.add(fn)
       return () => snapshotFns.delete(fn)

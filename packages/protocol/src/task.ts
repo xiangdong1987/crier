@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-export const PROTOCOL_VERSION = 1
+export const PROTOCOL_VERSION = 2
 
 export const CHANNELS = ['x', 'reddit', 'xiaohongshu', 'v2ex', 'hn'] as const
 export type Channel = (typeof CHANNELS)[number]
@@ -13,6 +13,17 @@ const community = z
   .string()
   .transform((s) => s.trim().replace(/^\/?r\//i, '').replace(/\/+$/, ''))
   .pipe(z.string().min(1).max(50))
+
+/** Images a Xiaohongshu task may carry: local absolute paths, copied by the daemon at push time. */
+export const MAX_IMAGES = 9
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024
+export const IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' }
+/** Lower-case extension of a path when it is an allowed image type, else null. */
+export function imageExt(p: string): string | null {
+  const m = /\.([A-Za-z0-9]+)$/.exec(p)
+  const ext = m ? m[1].toLowerCase() : ''
+  return ext in IMAGE_MIME ? ext : null
+}
 
 export const bodyField = z.string().refine((s) => s.trim().length > 0, 'body must not be empty').pipe(z.string().max(10_000))
 export const titleField = z.string().max(300)
@@ -28,6 +39,7 @@ export const TaskInput = z.object({
   reason: z.string().max(2000).optional(),
   expiresAt: z.string().datetime({ offset: true }).optional(),
   externalId: z.string().min(1).optional(),
+  images: z.array(z.string().min(1).max(4096)).min(1).max(MAX_IMAGES).optional(),
 })
 export type TaskInput = z.infer<typeof TaskInput>
 
@@ -52,6 +64,8 @@ export interface StoredTask {
   finalBody: string | null
   finalTitle: string | null
   skipReason: string | null
+  /** Number of images the daemon holds for this task (0 = none). */
+  imageCount: number
 }
 
 export const StoredTaskSchema: z.ZodType<StoredTask> = z.object({
@@ -75,6 +89,7 @@ export const StoredTaskSchema: z.ZodType<StoredTask> = z.object({
   finalBody: z.string().nullable(),
   finalTitle: z.string().nullable(),
   skipReason: z.string().nullable(),
+  imageCount: z.number().int().min(0).max(MAX_IMAGES),
 })
 
 export interface TaskResult {
@@ -98,6 +113,13 @@ function businessRule(t: TaskInput, now?: Date): string | null {
   if (t.kind === 'reply' && !t.sourceUrl) return 'reply tasks require sourceUrl'
   if (t.channel === 'reddit' && t.kind === 'original' && (!t.title?.trim() || !t.community)) return 'reddit original tasks require title and community'
   if (titleRequired(t.channel, t.kind) && !t.title?.trim()) return `${t.channel} original tasks require title`
+  if (t.images) {
+    if (t.channel !== 'xiaohongshu') return 'images are only supported for xiaohongshu'
+    for (const [i, p] of t.images.entries()) {
+      if (!/^(\/|[A-Za-z]:[\\/])/.test(p)) return `images[${i}]: must be an absolute path`
+      if (!imageExt(p)) return `images[${i}]: only png, jpg, jpeg or webp`
+    }
+  }
   if (now && t.expiresAt && Date.parse(t.expiresAt) <= now.getTime()) return 'expiresAt must be in the future'
   return null
 }
@@ -138,6 +160,7 @@ export function normalizeTaskInput(input: TaskInput, now: Date, agent: string, i
     createdAt: iso, updatedAt: iso,
     expiresAt: input.expiresAt ? new Date(input.expiresAt).toISOString() : new Date(now.getTime() + ttl).toISOString(),
     postedUrl: null, postedAt: null, finalBody: null, finalTitle: null, skipReason: null,
+    imageCount: input.images?.length ?? 0,
   }
 }
 
