@@ -72,6 +72,26 @@ describe('runOnPage with a fillable page', () => {
     expect(d.copy).toHaveBeenCalledWith('B')
   })
 
+  it('with a waitHint: shows the hint, keeps waiting past 15 s, fills once the editor appears', async () => {
+    const a = adapter as typeof adapter & { waitHint?: string }
+    a.waitHint = 'xhsUploadFirst'
+    try {
+      let calls = 0
+      adapter.fill.mockImplementation(async () => (++calls > 120 ? { filled: true, missingTitle: false } : { filled: false, missingTitle: false }))
+      adapter.detectPublished.mockReturnValue(null)
+      const d = deps(600_000)
+      await runOnPage(d)
+      expect(calls).toBeGreaterThan(120)
+      expect(d.copy).not.toHaveBeenCalled()
+      const toasts = d.toast.mock.calls.map((c) => c[0])
+      expect(toasts[0]).toMatch(/upload an image/i)
+      expect(toasts[1]).toMatch(/press send yourself/)
+      expect(toasts).toHaveLength(2)
+    } finally {
+      delete a.waitHint
+    }
+  })
+
   it('never rejects, even when the background is unreachable', async () => {
     const d = deps()
     d.claim.mockRejectedValue(new Error('no receiver'))

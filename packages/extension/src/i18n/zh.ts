@@ -4,6 +4,7 @@ export const zh: Record<keyof typeof en, string> = {
   filled: 'Crier 已填好，检查后请自己点发送',
   missingTitle: '缺标题，请手填',
   copied: '已复制正文，请粘贴',
+  xhsUploadFirst: '请先上传图片，编辑框出现后 Crier 会自动填标题和正文',
   copyFailed: '复制失败，请从侧边栏复制正文',
   pasteFromPanel: '正文已在剪贴板（侧边栏已复制），请粘贴',
   reported: '已回填链接',

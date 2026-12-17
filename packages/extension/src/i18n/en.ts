@@ -3,6 +3,7 @@ export const en = {
   filled: 'Crier filled this in. Check it, then press send yourself.',
   missingTitle: 'Title is missing, please fill it in.',
   copied: 'Text copied, please paste it.',
+  xhsUploadFirst: 'Upload an image first; Crier fills the title and text once the editor appears.',
   copyFailed: 'Copy failed, please copy the text from the side panel.',
   pasteFromPanel: 'Draft is on your clipboard from the side panel — paste it.',
   reported: 'Link reported.',

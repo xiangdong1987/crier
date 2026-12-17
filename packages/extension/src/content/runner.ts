@@ -45,6 +45,8 @@ async function fillOnce(d: RunnerDeps, adapter: PlatformAdapter, task: StoredTas
   let missingTitle = false
   if (!adapter.copyOnly) {
     const start = d.now()
+    const waitMs = adapter.waitHint ? Infinity : WAIT_INPUT_MS
+    let hinted = false
     for (;;) {
       const r = await tryFill(adapter, task, d.doc)
       if (r.filled) {
@@ -52,7 +54,11 @@ async function fillOnce(d: RunnerDeps, adapter: PlatformAdapter, task: StoredTas
         missingTitle = r.missingTitle
         break
       }
-      if (d.now() - start >= WAIT_INPUT_MS || d.now() >= deadline) break
+      if (adapter.waitHint && !hinted) {
+        d.toast(t(adapter.waitHint))
+        hinted = true
+      }
+      if (d.now() - start >= waitMs || d.now() >= deadline) break
       await d.sleep(RETRY_MS)
     }
   }

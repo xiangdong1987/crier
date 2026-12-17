@@ -12,7 +12,9 @@ export const xiaohongshuAdapter: PlatformAdapter = {
       return false
     }
   },
-  buildTarget: () => 'https://creator.xiaohongshu.com/publish/publish',
+  // Opens on the image-note tab; its title and body editor appear only after an image is uploaded.
+  buildTarget: () => 'https://creator.xiaohongshu.com/publish/publish?from=menu&target=image',
+  waitHint: 'xhsUploadFirst',
 
   async fill(task: StoredTask, doc: Document): Promise<FillResult> {
     const body = doc.querySelector<HTMLElement>(SEL.bodyEditor)

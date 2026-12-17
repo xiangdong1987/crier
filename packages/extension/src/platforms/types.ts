@@ -8,6 +8,8 @@ export interface FillResult {
 export interface PlatformAdapter {
   /** No automation for this channel: the runner copies the text immediately. */
   readonly copyOnly?: boolean
+  /** The page shows its inputs only after a user step: the runner toasts this i18n key and waits (no 15 s cap) instead of copying. */
+  readonly waitHint?: string
   matches(url: string): boolean
   buildTarget(task: StoredTask): string
   fill(task: StoredTask, doc: Document): Promise<FillResult>
