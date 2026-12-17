@@ -106,8 +106,8 @@ export default defineBackground(() => {
 
   const replyMenu = createReplyMenu({
     getTarget: (tabId) => browser.tabs.sendMessage(tabId, { type: 'crier:target' }) as Promise<ReplyTarget | null>,
-    toast: async (tabId, text) => {
-      const shown = await browser.tabs.sendMessage(tabId, { type: 'crier:toast', text }).catch(() => false)
+    toast: async (tabId, text, busy) => {
+      const shown = await browser.tabs.sendMessage(tabId, { type: 'crier:toast', text, busy: busy === true }).catch(() => false)
       if (shown !== true) {
         await browser.notifications.create({
           type: 'basic', iconUrl: browser.runtime.getURL('/icon/128.png' as never), title: 'Crier', message: text,

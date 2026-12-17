@@ -13,6 +13,7 @@ export const zh: Record<keyof typeof en, string> = {
   replyNoPost: '请在帖子上右键',
   replyFailed: '生成回复失败：{msg}',
   replyReload: '请刷新页面后再右键这条帖子',
+  replyOpened: '回复已在新标签页填好',
   copyFailed: '复制失败，请从侧边栏复制正文',
   pasteFromPanel: '正文已在剪贴板（侧边栏已复制），请粘贴',
   reported: '已回填链接',
