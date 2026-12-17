@@ -66,7 +66,7 @@ Crier 不会做的事
 ```
 
 **Images** (in `docs/store/`):
-- Icon 128×128: `packages/extension/src/public/icon/128.png`
+- Store icon 128×128 (artwork 96×96 with 16 px transparent padding, as the store asks): `store-icon-128.png`
 - Screenshots 1280×800: `screenshot-1-outbox.jpg`, `screenshot-2-right-click.jpg`
 - Small promo tile 440×280: `promo-small.jpg`
 
