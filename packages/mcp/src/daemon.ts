@@ -4,7 +4,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
-import { ExtToDaemonSchema, PROTOCOL_VERSION, TASK_STATUSES, validateTaskInput, type DaemonToExt, type ExtToDaemon, type TaskStatus } from '@crier/protocol'
+import { AUTO_PAIR_PATH, EXTENSION_ID, ExtToDaemonSchema, PROTOCOL_VERSION, TASK_STATUSES, validateTaskInput, type DaemonToExt, type ExtToDaemon, type TaskStatus } from '@crier/protocol'
 import { z } from 'zod'
 import { writeJsonAtomic } from './paths.ts'
 import { Pairing, EXTENSION_ID_RE } from './pairing.ts'
@@ -370,7 +370,28 @@ export async function startDaemon(opts: {
 
   // ---------- server ----------
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD })
-  const server = http.createServer((_req, res) => { res.writeHead(404).end() })
+  /**
+   * Pairing without a terminal: the Crier extension (pinned ID) POSTs here for a code, then pairs as usual.
+   * The Host check stops DNS rebinding; the Origin check stops web pages and other extensions. While a paired
+   * extension is connected no code is handed out, so a look-alike cannot take the pairing over.
+   */
+  function autoPair(req: http.IncomingMessage, res: http.ServerResponse) {
+    const deny = (status: number, text: string) => { res.writeHead(status, { 'Content-Type': 'text/plain' }).end(text) }
+    if (req.method !== 'POST') return deny(405, 'Method Not Allowed')
+    if (req.headers.host !== `${HOST}:${port}`) return deny(403, 'Forbidden')
+    if (req.headers.origin !== `${EXT_PREFIX}${EXTENSION_ID}`) return deny(403, 'Forbidden')
+    if (ext) return deny(409, 'an extension is already connected')
+    const code = pairing.issueCode()
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      .end(JSON.stringify({ code, expiresAt: new Date(pairing.codeExpiresAt!).toISOString() }))
+  }
+
+  const server = http.createServer((req, res) => {
+    let pathname = ''
+    try { pathname = new URL(req.url ?? '/', 'http://localhost').pathname } catch { /* 404 below */ }
+    if (pathname === AUTO_PAIR_PATH) return autoPair(req, res)
+    res.writeHead(404).end()
+  })
 
   wss.on('error', (e) => process.stderr.write(`crier: websocket server error: ${e.message}\n`))
   // Protocol errors (oversize/invalid frames) must never become uncaught exceptions.

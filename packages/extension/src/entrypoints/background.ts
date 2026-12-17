@@ -27,6 +27,7 @@ export default defineBackground(() => {
     storage: local,
     WebSocketImpl: WebSocket as unknown as ConnectionDeps['WebSocketImpl'],
     extensionId: browser.runtime.id,
+    fetch: (url, init) => fetch(url, init),
     setTimer: (fn, ms) => {
       const h = setTimeout(fn, ms)
       return () => clearTimeout(h)

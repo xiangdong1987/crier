@@ -592,3 +592,46 @@ describe('right-click replies', () => {
     await vi.waitFor(async () => expect((await call(a, 'list', {})).result).toHaveLength(1))
   })
 })
+
+describe('auto pairing over HTTP', () => {
+  const CRIER = 'chrome-extension://hffkcogcdjkdefihffnankihckimdpil'
+  const ask = (headers: Record<string, string>, method = 'POST') =>
+    fetch(`http://127.0.0.1:${daemon!.port}/pair-code`, { method, headers })
+
+  it('hands the Crier extension a code that pairs it', async () => {
+    await start()
+    const r = await ask({ Origin: CRIER })
+    expect(r.status).toBe(200)
+    expect(r.headers.get('access-control-allow-origin')).toBeNull()
+    const { code } = await r.json()
+    expect(code).toMatch(/^\d{6}$/)
+    const e = await client('/ext', { Origin: CRIER })
+    e.send({ type: 'pair', code, extensionId: 'hffkcogcdjkdefihffnankihckimdpil' })
+    expect(await e.next()).toMatchObject({ type: 'paired' })
+  })
+
+  it('refuses web pages, other extensions, GET and a forged Host', async () => {
+    await start()
+    expect((await ask({ Origin: 'https://evil.example' })).status).toBe(403)
+    expect((await ask({ Origin: `chrome-extension://${'b'.repeat(32)}` })).status).toBe(403)
+    expect((await ask({})).status).toBe(403)
+    expect((await ask({ Origin: CRIER }, 'GET')).status).toBe(405)
+    const forged = await new Promise<number>((resolve, reject) => {
+      const req = net.connect(daemon!.port, '127.0.0.1', () => {
+        req.write(`POST /pair-code HTTP/1.1\r\nHost: evil.example:${daemon!.port}\r\nOrigin: ${CRIER}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
+      })
+      let buf = ''
+      req.on('data', (d) => { buf += d })
+      req.on('end', () => resolve(Number(buf.split(' ')[1])))
+      req.on('error', reject)
+    })
+    expect(forged).toBe(403)
+  })
+
+  it('gives no code while a paired extension is connected', async () => {
+    await start()
+    const key = await pairExt()
+    await helloExt(key)
+    expect((await ask({ Origin: CRIER })).status).toBe(409)
+  })
+})

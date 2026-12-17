@@ -1,4 +1,4 @@
-import { DaemonToExtSchema, PROTOCOL_VERSION, type DaemonToExt, type ExtToDaemon, type StoredTask, type TaskStatus } from '@crier/protocol'
+import { AUTO_PAIR_PATH, DaemonToExtSchema, PROTOCOL_VERSION, type DaemonToExt, type ExtToDaemon, type StoredTask, type TaskStatus } from '@crier/protocol'
 import type { StorageArea } from '../background/storage'
 
 export const PORTS = Array.from({ length: 10 }, (_, i) => 47621 + i)
@@ -34,6 +34,8 @@ export interface ConnectionDeps {
   extensionId: string
   /** Schedule `fn` after `ms`; returns a cancel function. */
   setTimer(fn: () => void, ms: number): () => void
+  /** HTTP to the local daemon, for pairing without a terminal; without it only codes typed by the human pair. */
+  fetch?: (url: string, init: { method: string; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>
 }
 
 export interface DaemonConnection {
@@ -60,6 +62,8 @@ interface Saved {
 
 /** Stored in place of the key after the daemon rejected it, so a restarted worker still reports `bad_key`. */
 const BAD_KEY_MARK = { badKey: true }
+/** Stored after the human disconnects: no automatic pairing until they pair again by hand. */
+const UNPAIRED_MARK = { unpaired: true }
 
 interface Probe {
   sock: WebSocketLike
@@ -219,10 +223,43 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
     return v?.badKey === true
   }
 
+  /** Ask a running daemon for a pairing code over HTTP and redeem it; the saved key, or null. */
+  async function autoPair(): Promise<Saved | null> {
+    if (!d.fetch) return null
+    const mark = (await d.storage.get(KEY))[KEY] as { unpaired?: unknown } | undefined
+    if (mark?.unpaired === true) return null
+    for (const port of PORTS) {
+      const abort = new AbortController()
+      const cancel = d.setTimer(() => abort.abort(), ATTEMPT_TIMEOUT_MS)
+      let code: unknown = null
+      try {
+        const r = await d.fetch(`http://127.0.0.1:${port}${AUTO_PAIR_PATH}`, { method: 'POST', signal: abort.signal })
+        if (r.status === 409) return null // another Crier extension is connected to this daemon
+        if (r.ok) code = ((await r.json()) as { code?: unknown }).code
+      } catch {
+        /* nothing on this port */
+      } finally {
+        cancel()
+      }
+      if (typeof code !== 'string') continue
+      const p = await probe(port, { type: 'pair', code, extensionId: d.extensionId })
+      p?.sock.close()
+      if (p?.reply.type !== 'paired') return null
+      const saved = { key: p.reply.key, port }
+      await d.storage.set({ [KEY]: saved })
+      return saved
+    }
+    return null
+  }
+
   async function doConnect(gen: number): Promise<void> {
     stopReconnect()
-    const saved = await load()
+    let saved = await load()
     if (gen !== generation) return
+    if (!saved) {
+      saved = await autoPair()
+      if (gen !== generation) return
+    }
     if (!saved) {
       const bad = await badKeyMarked()
       if (gen === generation) setState(bad ? 'bad_key' : 'unpaired')
@@ -302,7 +339,7 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
     generation++
     stopReconnect()
     closeCurrent()
-    await d.storage.remove(KEY)
+    await d.storage.set({ [KEY]: UNPAIRED_MARK })
     lastError = null
     setState('unpaired')
   }

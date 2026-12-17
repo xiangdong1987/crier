@@ -68,6 +68,7 @@ async function pair() {
     <div class="setup-head">
       <h2 class="setup-title">{{ t('setupTitle') }}</h2>
       <p class="muted">{{ t('setupIntro') }}</p>
+      <p class="muted" data-testid="auto-pair-hint">{{ t('autoPairHint') }}</p>
     </div>
 
     <ol class="steps">

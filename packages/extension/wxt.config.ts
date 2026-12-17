@@ -19,6 +19,8 @@ export default defineConfig({
       'https://www.reddit.com/*',
       'https://creator.xiaohongshu.com/*',
       'ws://127.0.0.1/*',
+      // Pairing without a terminal: POST http://127.0.0.1:<port>/pair-code on the local daemon.
+      'http://127.0.0.1/*',
     ],
   },
 })

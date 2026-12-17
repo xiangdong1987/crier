@@ -406,7 +406,7 @@ describe('daemon connection', () => {
     expect(s.conn.state()).toBe('connected')
   })
 
-  it('unpair clears the key and closes the socket without reconnecting', async () => {
+  it('unpair clears the key, closes the socket without reconnecting, and blocks auto pairing', async () => {
     const area = memoryArea()
     await area.set({ daemon: { key: daemon.key, port: PORTS[0] } })
     const s = setup(area)
@@ -415,8 +415,54 @@ describe('daemon connection', () => {
     await flush()
     expect(s.conn.state()).toBe('unpaired')
     expect(daemon.live).toHaveLength(0)
-    expect((await area.get('daemon')).daemon).toBeUndefined()
+    expect((await area.get('daemon')).daemon).toEqual({ unpaired: true })
     expect(s.t.has(RECONNECT_MS)).toBe(false)
+  })
+
+  describe('auto pairing', () => {
+    function withFetch(area = memoryArea(), status = 200) {
+      const calls: string[] = []
+      const t = timers()
+      const conn = createDaemonConnection({
+        storage: area, WebSocketImpl: FakeWS, extensionId: EXT_ID, setTimer: t.setTimer,
+        fetch: async (url) => {
+          calls.push(url)
+          if (!url.startsWith(`http://127.0.0.1:${daemon.port}/`)) throw new TypeError('connection refused')
+          return { ok: status === 200, status, json: async () => ({ code: daemon.code }) }
+        },
+      })
+      return { conn, area, calls }
+    }
+
+    it('pairs by itself with a code from the running daemon, then connects', async () => {
+      daemon.port = PORTS[2]
+      const s = withFetch()
+      await s.conn.connect()
+      expect(s.calls).toEqual(PORTS.slice(0, 3).map((p) => `http://127.0.0.1:${p}/pair-code`))
+      expect(s.conn.state()).toBe('connected')
+      expect((await s.area.get('daemon')).daemon).toEqual({ key: daemon.key, port: PORTS[2] })
+    })
+
+    it('stays unpaired after the human disconnected, and when another extension holds the daemon', async () => {
+      const area = memoryArea()
+      await area.set({ daemon: { unpaired: true } })
+      const off = withFetch(area)
+      await off.conn.connect()
+      expect(off.calls).toEqual([])
+      expect(off.conn.state()).toBe('unpaired')
+
+      const busy = withFetch(memoryArea(), 409)
+      await busy.conn.connect()
+      expect(busy.conn.state()).toBe('unpaired')
+    })
+
+    it('re-pairs by itself after the daemon rejected the old key', async () => {
+      const area = memoryArea()
+      await area.set({ daemon: { badKey: true } })
+      const s = withFetch(area)
+      await s.conn.connect()
+      expect(s.conn.state()).toBe('connected')
+    })
   })
 
   it('never writes the key to the console', async () => {

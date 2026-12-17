@@ -34,6 +34,10 @@ Load the extension: open `chrome://extensions`, turn on Developer mode, choose "
 
 ## Pair the extension
 
+Nothing to do in most cases: once your AI client has started `crier-mcp` (see below), the extension asks the local daemon for a pairing code over `http://127.0.0.1` and pairs by itself. The daemon hands codes only to the Crier extension ID, only for requests addressed to `127.0.0.1`, and never while a paired extension is connected. After you press Disconnect in the settings, Crier does not pair by itself again until you pair by hand.
+
+To pair by hand:
+
 ```sh
 node /path/to/crier/packages/mcp/dist/cli.js pair
 ```

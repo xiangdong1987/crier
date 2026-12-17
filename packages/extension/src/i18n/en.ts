@@ -63,6 +63,7 @@ export const en = {
   // Setup guide
   setupTitle: 'Connect Crier to your AI',
   setupIntro: 'Your AI client sends drafts here. You post them yourself.',
+  autoPairHint: 'Once your AI client runs crier-mcp, Crier connects by itself — no code needed. Use the steps below only if it does not connect. Replace /path/to/crier with the folder where you cloned Crier.',
   step1Title: 'Run the pair command in a terminal',
   step1Hint: 'It prints a 6-digit code that works for 10 minutes.',
   step2Title: 'Add Crier to your AI client',

@@ -62,6 +62,7 @@ export const zh: Record<keyof typeof en, string> = {
   viewPost: '查看',
   setupTitle: '把 Crier 接到你的 AI',
   setupIntro: 'AI 客户端把草稿推到这里，由你自己去发。',
+  autoPairHint: 'AI 客户端启动 crier-mcp 后，Crier 会自动连接，不用配对码。连不上时再按下面的步骤手动配对；命令里的 /path/to/crier 要换成你放 Crier 的目录。',
   step1Title: '在终端运行配对命令',
   step1Hint: '会显示一个 6 位配对码，10 分钟内有效。',
   step2Title: '把 Crier 加到 AI 客户端',

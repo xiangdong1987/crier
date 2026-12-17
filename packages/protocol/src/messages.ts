@@ -1,6 +1,11 @@
 import { z } from 'zod'
 import { StoredTaskSchema, bodyField, titleField, httpUrl, TASK_STATUSES, MAX_IMAGES, IMAGE_MIME, type StoredTask, type TaskStatus } from './task'
 
+/** The Crier extension's ID, pinned by the public key in its manifest. Only it may ask for a pairing code over HTTP. */
+export const EXTENSION_ID = 'hffkcogcdjkdefihffnankihckimdpil'
+/** HTTP path (POST) where the Crier extension fetches a pairing code without a terminal. */
+export const AUTO_PAIR_PATH = '/pair-code'
+
 export type ExtToDaemon =
   | { type: 'hello'; key: string }
   | { type: 'pair'; code: string; extensionId: string }
