@@ -47,8 +47,6 @@ export const en = {
   reject: 'Skip',
   save: 'Save',
   cancel: 'Cancel',
-  confirmReject: 'Skip it',
-  rejectReason: 'Reason (optional)',
   titleLabel: 'Title',
   clickedAgo: 'Opened {n} min ago',
   clickedAgoHours: 'Opened {n} h ago',

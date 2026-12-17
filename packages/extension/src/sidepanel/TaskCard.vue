@@ -9,12 +9,10 @@ const props = defineProps<{ task: StoredTask; mode: 'pending' | 'awaiting'; now:
 const emit = defineEmits<{ (e: 'changed'): void }>()
 
 const editing = ref(false)
-const rejecting = ref(false)
 const linking = ref(false)
 const expanded = ref(false)
 const bodyDraft = ref('')
 const titleDraft = ref('')
-const reason = ref('')
 const link = ref('')
 const error = ref('')
 
@@ -64,7 +62,7 @@ function go() {
 function startEdit() {
   bodyDraft.value = props.task.body
   titleDraft.value = props.task.title ?? ''
-  rejecting.value = linking.value = false
+  linking.value = false
   editing.value = true
 }
 
@@ -74,15 +72,8 @@ async function saveEdit() {
   if (await run(msg)) editing.value = false
 }
 
-function toggle(which: 'reject' | 'link') {
-  const open = which === 'reject' ? !rejecting.value : !linking.value
-  rejecting.value = which === 'reject' && open
-  linking.value = which === 'link' && open
-}
-
-async function confirmReject() {
-  const r = reason.value.trim()
-  if (await run({ type: 'task:reject', taskId: props.task.id, reason: r || undefined })) rejecting.value = false
+function skip() {
+  void run({ type: 'task:reject', taskId: props.task.id })
 }
 
 async function submitLink() {
@@ -140,16 +131,12 @@ async function submitLink() {
         </template>
         <template v-else>
           <button class="btn btn-primary" data-testid="reopen" @click="go()">{{ t('reopen') }}</button>
-          <button class="btn btn-secondary" data-testid="manual" @click="toggle('link')">{{ t('manualLink') }}</button>
+          <button class="btn btn-secondary" data-testid="manual" @click="linking = !linking">{{ t('manualLink') }}</button>
         </template>
-        <button class="btn btn-ghost" data-testid="reject" @click="toggle('reject')">{{ t('reject') }}</button>
+        <button class="btn btn-ghost" data-testid="reject" @click="skip">{{ t('reject') }}</button>
       </div>
     </template>
 
-    <div v-if="rejecting" class="inline-form">
-      <input v-model="reason" class="input" data-testid="reason-input" :placeholder="t('rejectReason')" @keydown.enter="confirmReject" />
-      <button class="btn btn-secondary" data-testid="reject-confirm" @click="confirmReject">{{ t('confirmReject') }}</button>
-    </div>
     <div v-if="linking" class="inline-form">
       <input v-model="link" class="input" data-testid="link-input" :placeholder="t('linkPlaceholder')" @keydown.enter="submitLink" />
       <button class="btn btn-secondary" data-testid="link-submit" @click="submitLink">{{ t('submit') }}</button>

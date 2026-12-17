@@ -224,18 +224,14 @@ describe('side panel', () => {
     expect(send).toHaveBeenCalledWith({ type: 'task:link', taskId: 't1', url: 'https://x.com/me/status/9' })
   })
 
-  it('skip sends task:reject with the optional reason, from pending and from in-progress cards', async () => {
+  it('skip is one click with no reason, from pending and from in-progress cards', async () => {
     reply([task(), task({ id: 't2', status: 'opened' })])
     const w = await mountApp()
-    const pending = w.get('[data-testid=pending] [data-testid=card]')
-    await pending.get('[data-testid=reject]').trigger('click')
-    await pending.get('[data-testid=reason-input]').setValue('off topic')
-    await pending.get('[data-testid=reject-confirm]').trigger('click')
-    expect(send).toHaveBeenCalledWith({ type: 'task:reject', taskId: 't1', reason: 'off topic' })
-    const opened = w.get('[data-testid=awaiting] [data-testid=card]')
-    await opened.get('[data-testid=reject]').trigger('click')
-    await opened.get('[data-testid=reject-confirm]').trigger('click')
-    expect(send).toHaveBeenCalledWith({ type: 'task:reject', taskId: 't2', reason: undefined })
+    await w.get('[data-testid=pending] [data-testid=card] [data-testid=reject]').trigger('click')
+    expect(send).toHaveBeenCalledWith({ type: 'task:reject', taskId: 't1' })
+    await w.get('[data-testid=awaiting] [data-testid=card] [data-testid=reject]').trigger('click')
+    expect(send).toHaveBeenCalledWith({ type: 'task:reject', taskId: 't2' })
+    expect(w.find('[data-testid=reason-input]').exists()).toBe(false)
   })
 
   it('shows Chinese copy when the browser language is zh', async () => {

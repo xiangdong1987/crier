@@ -47,8 +47,6 @@ export const zh: Record<keyof typeof en, string> = {
   reject: '跳过',
   save: '保存',
   cancel: '取消',
-  confirmReject: '确认跳过',
-  rejectReason: '原因（选填）',
   titleLabel: '标题',
   clickedAgo: '已点去发 {n} 分钟',
   clickedAgoHours: '已点去发 {n} 小时',
