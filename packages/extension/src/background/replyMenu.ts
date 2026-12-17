@@ -7,7 +7,7 @@ export interface ReplyMenuDeps {
   /** The post under the last right-click in that tab, from its content script; null when there is none. */
   getTarget(tabId: number): Promise<ReplyTarget | null>
   /** Show a message in that tab; implementations fall back to a system notification when the tab cannot show it. */
-  toast(tabId: number, text: string): Promise<void>
+  toast(tabId: number, text: string, busy?: boolean): Promise<void>
   draftReply(req: ReplyTarget & { id: string }): Promise<{ ok: true } | { ok: false; error: string }>
   openTask(taskId: string): Promise<{ ok: true } | { ok: false; error: string }>
   /**
@@ -39,7 +39,8 @@ export function createReplyMenu(d: ReplyMenuDeps) {
     const r = await d.draftReply({ id, ...target })
     if (!r.ok) { await d.toast(tabId, t('replyFailed', { msg: r.error })); return }
     asked.set(id, { tabId, sourceUrl: target.sourceUrl })
-    await d.toast(tabId, t('replyDrafting'))
+    // Spins until onDone replaces it with the outcome.
+    await d.toast(tabId, t('replyDrafting'), true)
   }
 
   async function onDone(m: DraftDone): Promise<void> {
@@ -52,7 +53,7 @@ export function createReplyMenu(d: ReplyMenuDeps) {
       return
     }
     const r = m.ok && m.taskId ? await d.openTask(m.taskId) : { ok: false as const, error: m.error ?? 'unknown error' }
-    if (!r.ok && from) await d.toast(from.tabId, t('replyFailed', { msg: r.error }))
+    if (from) await d.toast(from.tabId, r.ok ? t('replyOpened') : t('replyFailed', { msg: r.error }))
   }
 
   return { onClick, onDone }
