@@ -14,13 +14,19 @@ let daemon: DaemonHandle
 let agentClient: AgentClient
 let server: McpServer
 let client: Client
+let rendered: unknown[] = []
 
 beforeEach(async () => {
+  rendered = []
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'crier-tools-'))
   daemon = await startDaemon({ home, basePort: 20000 + Math.floor(Math.random() * 30000) })
   agentClient = createAgentClient(daemon.port, daemon.localToken)
   server = new McpServer({ name: 'crier', version: '0.0.0' })
-  registerTools(server, agentClient, () => server.server.getClientVersion()?.name ?? 'AI')
+  registerTools(server, agentClient, () => server.server.getClientVersion()?.name ?? 'AI', async (input) => {
+    rendered.push(input)
+    if ((input as { title?: string }).title === 'boom') throw new Error('cover failed')
+    return { path: '/covers/x.png', width: 1080, height: 1440 }
+  })
   client = new Client({ name: 'test-ai', version: '1.0.0' })
   const [a, b] = InMemoryTransport.createLinkedPair()
   await Promise.all([server.connect(a), client.connect(b)])
@@ -42,10 +48,10 @@ const GOOD = { channel: 'x', kind: 'reply', body: 'nice thread', sourceUrl: 'htt
 const BAD = { channel: 'x', kind: 'reply', body: 'no source here' }
 
 describe('crier MCP tools', () => {
-  it('lists the five tools with descriptions that state the rules', async () => {
+  it('lists the six tools with descriptions that state the rules', async () => {
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ['crier_cancel_task', 'crier_get_results', 'crier_list_tasks', 'crier_push_tasks', 'crier_status'],
+      ['crier_cancel_task', 'crier_get_results', 'crier_list_tasks', 'crier_push_tasks', 'crier_render_cover', 'crier_status'],
     )
     const push = tools.find((t) => t.name === 'crier_push_tasks')!.description!
     expect(push).toMatch(/never clicks send/i)
@@ -105,5 +111,15 @@ describe('crier MCP tools', () => {
     const r = await tool('crier_status')
     expect(r.isError).toBe(true)
     expect(r.text).toMatch(/crier/i)
+  })
+
+  it('render_cover returns the image path, and reports a failure as a tool error', async () => {
+    const r = await tool('crier_render_cover', { layout: 'headline', title: 'Hi' })
+    expect(r.isError).toBe(false)
+    expect(r.json().path).toBe('/covers/x.png')
+    expect(rendered).toEqual([{ layout: 'headline', title: 'Hi' }])
+    const bad = await tool('crier_render_cover', { layout: 'headline', title: 'boom' })
+    expect(bad.isError).toBe(true)
+    expect(bad.text).toMatch(/cover failed/)
   })
 })

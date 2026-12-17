@@ -72,7 +72,7 @@ async function main() {
     client = new Client({ name: 'crier-smoke', version: '0.0.0' })
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [cli], env, stderr: 'ignore' }))
     const tools = (await client.listTools()).tools.map((t) => t.name).sort()
-    assert(tools.join() === 'crier_cancel_task,crier_get_results,crier_list_tasks,crier_push_tasks,crier_status', `tool list: ${tools}`)
+    assert(tools.join() === 'crier_cancel_task,crier_get_results,crier_list_tasks,crier_push_tasks,crier_render_cover,crier_status', `tool list: ${tools}`)
 
     const dj = path.join(home, 'daemon.json')
     for (let i = 0; i < 100 && !fs.existsSync(dj); i++) await new Promise((r) => setTimeout(r, 100))

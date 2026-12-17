@@ -14,7 +14,7 @@ Crier lets your local AI draft marketing posts and hand them to you for posting.
 ```
  your AI client  <--stdio-->  crier-mcp  <--WebSocket-->  daemon  <--WebSocket-->  Chrome extension
  (Claude Code,               (MCP server,   /agent        (127.0.0.1,    /ext        (side panel; you
-  Codex, Cursor)              5 tools)                     task outbox)               review and post)
+  Codex, Cursor)              6 tools)                     task outbox)               review and post)
 ```
 
 - `crier-mcp` is the MCP server your AI client launches. On start it finds the local daemon or starts one in the background.
@@ -79,6 +79,7 @@ Cursor (`~/.cursor/mcp.json`):
 | `crier_list_tasks` | List tasks, by default the unfinished ones (pending and opened) |
 | `crier_get_results` | Get results changed after an optional `since` time |
 | `crier_cancel_task` | Withdraw a task that is still pending or opened |
+| `crier_render_cover` | Render a 1080x1440 Xiaohongshu cover locally with headless Chrome (layout `headline` or `steps`) and return its path for `images`. Needs Chrome, Chromium or Edge; set `CRIER_CHROME` to point at one |
 | `crier_status` | Check whether the extension is paired and connected, and how many tasks are pending |
 
 ### Task fields
