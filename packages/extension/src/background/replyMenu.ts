@@ -10,13 +10,17 @@ export interface ReplyMenuDeps {
   toast(tabId: number, text: string): Promise<void>
   draftReply(req: ReplyTarget & { id: string }): Promise<{ ok: true } | { ok: false; error: string }>
   openTask(taskId: string): Promise<{ ok: true } | { ok: false; error: string }>
+  /** Fill the reply box in that tab when it is still the post's own page; false when it is not (or it failed). */
+  fillHere(tabId: number, sourceUrl: string, body: string): Promise<boolean>
+  /** Mark a task opened (the human has it in front of them). */
+  markOpened(taskId: string): Promise<void>
   newId(): string
 }
 
 /** Right-click "AI reply": ask the daemon to draft, then open the resulting task like the side panel would. */
 export function createReplyMenu(d: ReplyMenuDeps) {
-  /** Request id -> tab that asked, so a failure is shown where the human right-clicked. */
-  const asked = new Map<string, number>()
+  /** Request id -> where the human right-clicked: failures are shown there, and a reply to that page's own post is filled there. */
+  const asked = new Map<string, { tabId: number; sourceUrl: string }>()
 
   async function onClick(tabId: number): Promise<void> {
     let target: ReplyTarget | null
@@ -31,15 +35,20 @@ export function createReplyMenu(d: ReplyMenuDeps) {
     const id = d.newId()
     const r = await d.draftReply({ id, ...target })
     if (!r.ok) { await d.toast(tabId, t('replyFailed', { msg: r.error })); return }
-    asked.set(id, tabId)
+    asked.set(id, { tabId, sourceUrl: target.sourceUrl })
     await d.toast(tabId, t('replyDrafting'))
   }
 
   async function onDone(m: DraftDone): Promise<void> {
-    const tabId = asked.get(m.id)
+    const from = asked.get(m.id)
     asked.delete(m.id)
+    if (m.ok && m.taskId && from && m.body && await d.fillHere(from.tabId, from.sourceUrl, m.body).catch(() => false)) {
+      await d.markOpened(m.taskId).catch(() => {})
+      await d.toast(from.tabId, t('filled'))
+      return
+    }
     const r = m.ok && m.taskId ? await d.openTask(m.taskId) : { ok: false as const, error: m.error ?? 'unknown error' }
-    if (!r.ok && tabId !== undefined) await d.toast(tabId, t('replyFailed', { msg: r.error }))
+    if (!r.ok && from) await d.toast(from.tabId, t('replyFailed', { msg: r.error }))
   }
 
   return { onClick, onDone }

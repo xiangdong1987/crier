@@ -115,6 +115,9 @@ export default defineBackground(() => {
     },
     draftReply: (req) => conn.draftReply(req),
     openTask: (id) => handle.openTask(id),
+    fillHere: async (tabId, sourceUrl, body) =>
+      (await browser.tabs.sendMessage(tabId, { type: 'crier:fillReply', sourceUrl, text: body })) === true,
+    markOpened: async (id) => { await source.markOpened(id); await refresh() },
     newId: () => crypto.randomUUID(),
   })
   conn.onDraftDone((m) => void replyMenu.onDone(m).catch(() => {}))

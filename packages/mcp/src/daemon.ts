@@ -163,7 +163,7 @@ export async function startDaemon(opts: {
 
   /** Draft in the background, store it as a reply task, and tell whichever extension is connected by then. */
   async function draftReply(m: Extract<ExtToDaemon, { type: 'draft_reply' }>) {
-    const done = (r: { ok: boolean; taskId?: string; error?: string }) => {
+    const done = (r: { ok: boolean; taskId?: string; body?: string; error?: string }) => {
       if (ext) send(ext, { type: 'draft_done', id: m.id, ...r })
       else if (!r.ok) process.stderr.write(`crier: reply draft failed: ${r.error}\n`)
     }
@@ -173,7 +173,7 @@ export async function startDaemon(opts: {
       const [r] = await store.push([{
         channel: 'x', kind: 'reply', body, sourceUrl: m.sourceUrl, sourceSummary: m.text.slice(0, 200), reason: 'Right-click reply',
       }], 'right-click')
-      done(r.ok ? { ok: true, taskId: r.id } : { ok: false, error: r.reason })
+      done(r.ok ? { ok: true, taskId: r.id, body } : { ok: false, error: r.reason })
     } catch (e) {
       done({ ok: false, error: (e as Error).message })
     } finally {

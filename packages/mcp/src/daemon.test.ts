@@ -539,7 +539,7 @@ describe('right-click replies', () => {
     expect(g.prompts[0]).toContain('CI took two hours again')
     g.pending[0].resolve('"Have you tried caching deps?"\n')
     const done = await e.next('draft_done')
-    expect(done).toMatchObject({ id: 'r1', ok: true })
+    expect(done).toMatchObject({ id: 'r1', ok: true, body: 'Have you tried caching deps?' })
     const a = await agent()
     const tasks = (await call(a, 'list', {})).result
     expect(tasks).toHaveLength(1)

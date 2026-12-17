@@ -1,7 +1,7 @@
 import { browser } from 'wxt/browser'
 import { runOnPage } from '../content/runner'
 import { showToast } from '../content/toast'
-import { trackContextTarget } from '../content/replyTarget'
+import { fillReplyHere, trackContextTarget } from '../content/replyTarget'
 import { xAdapter } from '../platforms/x/adapter'
 
 export default defineContentScript({
@@ -18,8 +18,12 @@ export default defineContentScript({
   main() {
     // Right-click replies (X only): the background asks for the post under the last right-click and shows toasts here.
     const readTarget = xAdapter.matches(location.href) ? trackContextTarget(document) : () => null
-    browser.runtime.onMessage.addListener((msg: { type?: string; text?: string }, _sender, sendResponse) => {
+    browser.runtime.onMessage.addListener((msg: { type?: string; text?: string; sourceUrl?: string }, _sender, sendResponse) => {
       if (msg.type === 'crier:target') { sendResponse(readTarget()); return }
+      if (msg.type === 'crier:fillReply' && typeof msg.text === 'string' && typeof msg.sourceUrl === 'string') {
+        sendResponse(xAdapter.matches(location.href) && fillReplyHere(document, location.href, msg.sourceUrl, msg.text))
+        return
+      }
       if (msg.type === 'crier:toast' && typeof msg.text === 'string') { showToast(msg.text); sendResponse(true) }
     })
     void runOnPage({

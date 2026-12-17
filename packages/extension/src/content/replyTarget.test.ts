@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { trackContextTarget } from './replyTarget'
+import { fillReplyHere, trackContextTarget } from './replyTarget'
 
 const POST = `
 <main>
@@ -66,5 +66,31 @@ describe('trackContextTarget', () => {
     expect(read()).toEqual({ sourceUrl: 'https://x.com/eve/status/555', author: 'eve', text: 'Shipping on Fridays is fine actually' })
     rightClick(document.querySelector('#ad div')!)
     expect(read()).toBeNull()
+  })
+})
+
+describe('fillReplyHere', () => {
+  const PAGE = 'https://x.com/eve/status/555'
+  beforeEach(() => {
+    document.body.innerHTML = `
+      <article id="main"><a href="/eve/status/555">2h</a><div lang="en" dir="auto">post</div><textarea id="box"></textarea></article>
+      <article id="other"><a href="/sam/status/777">1h</a><div lang="en" dir="auto">a reply</div></article>`
+  })
+  const box = () => document.querySelector<HTMLTextAreaElement>('#box')!
+
+  it("fills the post's own empty reply box and fires input", () => {
+    let inputs = 0
+    box().addEventListener('input', () => inputs++)
+    expect(fillReplyHere(document, PAGE, 'https://x.com/eve/status/555', 'Nice')).toBe(true)
+    expect(box().value).toBe('Nice')
+    expect(inputs).toBe(1)
+  })
+
+  it('does nothing on another page, for another post, or over text the human typed', () => {
+    expect(fillReplyHere(document, 'https://x.com/home', 'https://x.com/eve/status/555', 'x')).toBe(false)
+    expect(fillReplyHere(document, 'https://x.com/sam/status/777', 'https://x.com/sam/status/777', 'x')).toBe(false)
+    box().value = 'mine'
+    expect(fillReplyHere(document, PAGE, 'https://x.com/eve/status/555', 'x')).toBe(false)
+    expect(box().value).toBe('mine')
   })
 })

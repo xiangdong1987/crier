@@ -9,6 +9,8 @@ function setup(over: Partial<ReplyMenuDeps> = {}) {
     toast: vi.fn(async () => {}),
     draftReply: vi.fn(async () => ({ ok: true as const })),
     openTask: vi.fn(async () => ({ ok: true as const })),
+    fillHere: vi.fn(async () => false),
+    markOpened: vi.fn(async () => {}),
     newId: () => 'r1',
     ...over,
   } as ReplyMenuDeps & Record<string, ReturnType<typeof vi.fn>>
@@ -56,5 +58,23 @@ describe('reply menu', () => {
     await menu.onDone({ type: 'draft_done', id: 'old', ok: true, taskId: 't1' })
     expect(d.openTask).toHaveBeenCalledWith('t1')
     expect(d.toast).not.toHaveBeenCalled()
+  })
+
+  it("fills the reply right there when the right-click was on the post's own page", async () => {
+    const { d, menu } = setup({ fillHere: vi.fn(async () => true) })
+    await menu.onClick(7)
+    await menu.onDone({ type: 'draft_done', id: 'r1', ok: true, taskId: 't9', body: 'Nice one' })
+    expect(d.fillHere).toHaveBeenCalledWith(7, TARGET.sourceUrl, 'Nice one')
+    expect(d.markOpened).toHaveBeenCalledWith('t9')
+    expect(d.openTask).not.toHaveBeenCalled()
+    expect(d.toast).toHaveBeenLastCalledWith(7, expect.stringMatching(/send|发送/i))
+  })
+
+  it('opens a new tab when the page cannot take the reply', async () => {
+    const { d, menu } = setup({ fillHere: vi.fn(async () => { throw new Error('tab closed') }) })
+    await menu.onClick(7)
+    await menu.onDone({ type: 'draft_done', id: 'r1', ok: true, taskId: 't9', body: 'Nice one' })
+    expect(d.openTask).toHaveBeenCalledWith('t9')
+    expect(d.markOpened).not.toHaveBeenCalled()
   })
 })

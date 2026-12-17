@@ -26,7 +26,7 @@ export type DaemonToExt =
   /** A draft_reply was accepted; the result follows later as draft_done. */
   | { type: 'draft_accepted'; id: string }
   /** Sent on its own when drafting ends: the new task's id, or why it failed. */
-  | { type: 'draft_done'; id: string; ok: boolean; taskId?: string; error?: string }
+  | { type: 'draft_done'; id: string; ok: boolean; taskId?: string; body?: string; error?: string }
 
 export const ExtToDaemonSchema: z.ZodType<ExtToDaemon> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('hello'), key: z.string() }),
@@ -54,5 +54,5 @@ export const DaemonToExtSchema: z.ZodType<DaemonToExt> = z.discriminatedUnion('t
     seq: z.number().int().min(0), last: z.boolean(), mime: z.enum(Object.values(IMAGE_MIME) as [string, ...string[]]), data: z.string(),
   }),
   z.object({ type: z.literal('draft_accepted'), id: z.string() }),
-  z.object({ type: z.literal('draft_done'), id: z.string(), ok: z.boolean(), taskId: z.string().optional(), error: z.string().optional() }),
+  z.object({ type: z.literal('draft_done'), id: z.string(), ok: z.boolean(), taskId: z.string().optional(), body: z.string().optional(), error: z.string().optional() }),
 ])

@@ -38,3 +38,24 @@ export function trackContextTarget(doc: Document): () => ReplyTarget | null {
   }, true)
   return () => (article ? readPost(article) : null)
 }
+
+/**
+ * On a post's own page, fill its inline reply box (the textarea in the post's article) when it is empty.
+ * Returns false when this page is not that post or there is no empty reply box, so the caller opens a new tab.
+ */
+export function fillReplyHere(doc: Document, pageUrl: string, sourceUrl: string, text: string): boolean {
+  const id = (u: string) => { try { return new URL(u).pathname.match(STATUS_RE)?.[2] ?? null } catch { return null } }
+  const want = id(sourceUrl)
+  if (!want || id(pageUrl) !== want) return false
+  const article = [...doc.querySelectorAll(X_SELECTORS.article)].find((a) => {
+    const own = [...a.querySelectorAll('a[href]')].find((l) => l.closest(X_SELECTORS.article) === a && statusOf(l))
+    return own && statusOf(own)?.[2] === want && a.querySelector('textarea')
+  })
+  const box = article?.querySelector('textarea')
+  if (!box || box.value.trim()) return false
+  box.focus()
+  // React tracks the value through the prototype setter; assigning .value directly would be ignored.
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, text)
+  box.dispatchEvent(new Event('input', { bubbles: true }))
+  return true
+}
