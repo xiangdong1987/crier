@@ -47,6 +47,14 @@ function portOpen(port: number): Promise<boolean> {
   })
 }
 
+/** Ask the running daemon (if any) to exit and wait until its port is free. */
+export async function stopDaemon(home: string): Promise<boolean> {
+  const d = await findDaemon(home)
+  if (!d) return false
+  await shutdownOld(d)
+  return true
+}
+
 async function shutdownOld(d: DaemonInfo) {
   const client = createAgentClient(d.port, d.localToken, PROBE_TIMEOUT_MS)
   try { await client.call('shutdown') } catch { /* it may already be going away */ } finally { client.close() }
@@ -77,11 +85,11 @@ const daemonLog = (home: string) => path.join(home, 'daemon.log')
 const CLI_PATH = fileURLToPath(new URL('./cli.js', import.meta.url))
 
 /** Start `crier-mcp daemon` as a detached process that outlives this one. */
-export async function spawnDetachedDaemon(home: string): Promise<void> {
+export async function spawnDetachedDaemon(home: string, cliPath: string = CLI_PATH): Promise<void> {
   const log = fs.openSync(daemonLog(home), 'a', 0o600)
   try {
     fs.fchmodSync(log, 0o600)
-    const child = spawnChild(process.execPath, [CLI_PATH, 'daemon'], {
+    const child = spawnChild(process.execPath, [cliPath, 'daemon'], {
       detached: true, stdio: ['ignore', log, log], env: { ...process.env, CRIER_HOME: home },
     })
     child.on('error', (e) => process.stderr.write(`crier: could not start daemon: ${e.message}\n`))

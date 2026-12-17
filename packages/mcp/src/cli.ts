@@ -5,7 +5,13 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import pkg from '../package.json' with { type: 'json' }
 import { crierHome } from './paths.ts'
 import { startDaemon } from './daemon.ts'
-import { daemonConnection, ensureDaemon, findDaemon } from './launcher.ts'
+import os from 'node:os'
+import path from 'node:path'
+import { spawn as spawnChild } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { daemonConnection, ensureDaemon, findDaemon, spawnDetachedDaemon, stopDaemon } from './launcher.ts'
+import { resolveCommand } from './reply.ts'
+import { setup, uninstall, type SetupEnv } from './setup.ts'
 import { createAgentClient, type AgentClient } from './agentClient.ts'
 import { registerTools } from './tools.ts'
 
@@ -16,6 +22,8 @@ const USAGE = `Usage: crier-mcp [command]
   pair          Print a pairing code for the Crier extension
   unpair        Forget the paired extension
   status        Show daemon and extension status
+  setup         Install Crier for this user: register it with your AI clients and start it at login (macOS)
+  uninstall     Undo setup (your task history is kept)
 `
 
 async function serveStdio() {
@@ -78,6 +86,32 @@ async function status() {
     `Extension: ${ext}\nPending tasks: ${s.pending}\n`)
 }
 
+function setupEnv(): SetupEnv {
+  const home = crierHome()
+  return {
+    home: os.homedir(), crierHome: home, platform: process.platform, uid: process.getuid?.() ?? 0,
+    nodePath: process.execPath, nodeVersion: process.version, selfPath: fileURLToPath(import.meta.url),
+    run: (cmd, args) => new Promise((resolve) => {
+      const child = spawnChild(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+      let stdout = ''
+      let stderr = ''
+      child.stdout.on('data', (d) => { stdout += d })
+      child.stderr.on('data', (d) => { stderr += d })
+      child.on('error', (e) => resolve({ code: 127, stdout, stderr: e.message }))
+      child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }))
+    }),
+    which: (name) => { const p = resolveCommand(name, process.env); return path.isAbsolute(p) ? p : null },
+    log: (line) => process.stdout.write(line + '\n'),
+    stopDaemon: async () => { await stopDaemon(home) },
+    startDaemon: () => spawnDetachedDaemon(home, path.join(home, 'app', 'cli.js')),
+    status: async () => {
+      const d = await findDaemon(home)
+      return d ? d.status as { protocolVersion: number; extensionConnected: boolean } : null
+    },
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  }
+}
+
 async function main(cmd: string | undefined) {
   switch (cmd) {
     case undefined: return serveStdio()
@@ -85,6 +119,8 @@ async function main(cmd: string | undefined) {
     case 'pair': await pair(); break
     case 'unpair': await unpair(); break
     case 'status': await status(); break
+    case 'setup': if (!(await setup(setupEnv()))) process.exit(1); break
+    case 'uninstall': await uninstall(setupEnv()); break
     case 'help': case '--help': case '-h': process.stdout.write(USAGE); break
     default:
       process.stderr.write(`Unknown command: ${cmd}\n\n${USAGE}`)
