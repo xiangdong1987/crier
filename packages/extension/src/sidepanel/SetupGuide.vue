@@ -7,17 +7,16 @@ import { checkIcon, copyIcon } from './icons'
 defineProps<{ badKey?: boolean }>()
 const emit = defineEmits<{ (e: 'paired'): void }>()
 
-const CLI = 'node /path/to/crier/packages/mcp/dist/cli.js'
-const PAIR_COMMAND = `${CLI} pair`
+/** One command does everything: install, register with the AI clients, start at login, check. */
+const SETUP_COMMAND = 'npx -y crier-mcp setup'
+// Manual fallbacks (under "Manual setup").
+const PAIR_COMMAND = 'npx -y crier-mcp pair'
 const CLIENTS = [
-  { id: 'claude', label: 'Claude Code', file: '', snippet: `claude mcp add crier -- ${CLI}` },
-  {
-    id: 'codex', label: 'Codex', file: '~/.codex/config.toml',
-    snippet: `[mcp_servers.crier]\ncommand = "node"\nargs = ["/path/to/crier/packages/mcp/dist/cli.js"]`,
-  },
+  { id: 'claude', label: 'Claude Code', file: '', snippet: 'claude mcp add crier -s user -- npx -y crier-mcp' },
+  { id: 'codex', label: 'Codex', file: '~/.codex/config.toml', snippet: '[mcp_servers.crier]\ncommand = "npx"\nargs = ["-y", "crier-mcp"]' },
   {
     id: 'cursor', label: 'Cursor', file: '~/.cursor/mcp.json',
-    snippet: JSON.stringify({ mcpServers: { crier: { command: 'node', args: ['/path/to/crier/packages/mcp/dist/cli.js'] } } }, null, 2),
+    snippet: JSON.stringify({ mcpServers: { crier: { command: 'npx', args: ['-y', 'crier-mcp'] } } }, null, 2),
   },
 ] as const
 
@@ -68,9 +67,22 @@ async function pair() {
     <div class="setup-head">
       <h2 class="setup-title">{{ t('setupTitle') }}</h2>
       <p class="muted">{{ t('setupIntro') }}</p>
-      <p class="muted" data-testid="auto-pair-hint">{{ t('autoPairHint') }}</p>
     </div>
 
+    <div class="snippet" data-testid="setup-command">
+      <div class="snippet-bar">
+        <span class="snippet-caption">{{ t('configRun') }}</span>
+        <button class="copy-btn" data-testid="copy-setup" @click="copy(SETUP_COMMAND, 'setup')">
+          <span class="ico" v-html="copied === 'setup' ? checkIcon : copyIcon" />
+          <span>{{ copied === 'setup' ? t('copiedShort') : t('copy') }}</span>
+        </button>
+      </div>
+      <pre><code>{{ SETUP_COMMAND }}</code></pre>
+    </div>
+    <p class="muted small">{{ t('setupHint') }}</p>
+
+    <details class="advanced" data-testid="advanced">
+      <summary>{{ t('manualSetup') }}</summary>
     <ol class="steps">
       <li class="step">
         <span class="step-num">1</span>
@@ -110,7 +122,6 @@ async function pair() {
             </div>
             <pre><code>{{ current.snippet }}</code></pre>
           </div>
-          <p class="muted small">{{ t('npxNote') }}</p>
         </div>
       </li>
 
@@ -129,5 +140,6 @@ async function pair() {
         </div>
       </li>
     </ol>
+    </details>
   </section>
 </template>
