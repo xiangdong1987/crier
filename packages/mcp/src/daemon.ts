@@ -10,6 +10,7 @@ import { writeJsonAtomic } from './paths.ts'
 import { Pairing, EXTENSION_ID_RE } from './pairing.ts'
 import { TaskStore } from './store.ts'
 import { CHUNK_BYTES, dropImages, pruneImages, readImage, stageImages } from './images.ts'
+import { buildPrompt, cleanReply, replyCommand, runGenerator } from './reply.ts'
 
 export interface DaemonHandle {
   port: number
@@ -28,6 +29,8 @@ const SWEEP_MS = 60_000
 const EXT_PREFIX = 'chrome-extension://'
 const SNAPSHOT_RECENT_MS = 24 * 3_600_000
 const MAX_PUSH = 20
+const MAX_DRAFTING = 2
+const REPLY_TIMEOUT_MS = 60_000
 
 const AgentRequest = z.object({
   id: z.union([z.string(), z.number()]),
@@ -59,12 +62,15 @@ function listen(server: http.Server, port: number): Promise<boolean> {
 
 export async function startDaemon(opts: {
   home: string; basePort?: number; now?: () => Date; heartbeatMs?: number; authTimeoutMs?: number
+  /** Turns a prompt into reply text; defaults to the local AI command (see reply.ts). */
+  generate?: (prompt: string) => Promise<string>
 }): Promise<DaemonHandle> {
   const { home } = opts
   const basePort = opts.basePort ?? 47621
   const now = opts.now ?? (() => new Date())
   const heartbeatMs = opts.heartbeatMs ?? 20_000
   const authTimeoutMs = opts.authTimeoutMs ?? AUTH_TIMEOUT_MS
+  const generate = opts.generate ?? ((prompt: string) => runGenerator(replyCommand(process.env), prompt, { cwd: home, timeoutMs: REPLY_TIMEOUT_MS }))
   fs.mkdirSync(home, { recursive: true, mode: 0o700 })
 
   const store = await TaskStore.open(path.join(home, 'tasks.json'), now)
@@ -148,6 +154,33 @@ export async function startDaemon(opts: {
     }
   }
 
+  /** Source URLs being drafted right now. */
+  const drafting = new Set<string>()
+
+  function readVoice(): string | null {
+    try { return fs.readFileSync(path.join(home, 'voice.md'), 'utf8') } catch { return null }
+  }
+
+  /** Draft in the background, store it as a reply task, and tell whichever extension is connected by then. */
+  async function draftReply(m: Extract<ExtToDaemon, { type: 'draft_reply' }>) {
+    const done = (r: { ok: boolean; taskId?: string; error?: string }) => {
+      if (ext) send(ext, { type: 'draft_done', id: m.id, ...r })
+      else if (!r.ok) process.stderr.write(`crier: reply draft failed: ${r.error}\n`)
+    }
+    try {
+      const body = cleanReply(await generate(buildPrompt(readVoice(), m)))
+      if (!body) { done({ ok: false, error: 'the AI returned an empty reply' }); return }
+      const [r] = await store.push([{
+        channel: 'x', kind: 'reply', body, sourceUrl: m.sourceUrl, sourceSummary: m.text.slice(0, 200), reason: 'Right-click reply',
+      }], 'right-click')
+      done(r.ok ? { ok: true, taskId: r.id } : { ok: false, error: r.reason })
+    } catch (e) {
+      done({ ok: false, error: (e as Error).message })
+    } finally {
+      drafting.delete(m.sourceUrl)
+    }
+  }
+
   // ---------- /ext ----------
   async function handleExtAction(ws: WebSocket, m: ExtToDaemon) {
     let r: Awaited<ReturnType<TaskStore['transition']>>
@@ -158,6 +191,15 @@ export async function startDaemon(opts: {
       case 'posted': r = await store.transition(m.id, (target = 'posted'), { postedUrl: m.url }); break
       case 'edit': r = await store.edit(m.id, m.body, m.title); break
       case 'image': await sendImage(ws, m.id, m.index); return
+      case 'draft_reply': {
+        const refuse = drafting.has(m.sourceUrl) ? 'already drafting a reply to this post'
+          : drafting.size >= MAX_DRAFTING ? 'too many replies drafting; try again shortly' : null
+        if (refuse) { send(ws, { type: 'error', code: 'bad_request', message: refuse }); return }
+        drafting.add(m.sourceUrl)
+        send(ws, { type: 'draft_accepted', id: m.id })
+        void draftReply(m)
+        return
+      }
       default:
         send(ws, { type: 'error', code: 'bad_request', message: `unexpected ${m.type} after hello` })
         return

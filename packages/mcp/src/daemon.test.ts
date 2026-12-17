@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
 import { PROTOCOL_VERSION } from '@crier/protocol'
 import { startDaemon, type DaemonHandle } from './daemon.ts'
@@ -29,10 +29,10 @@ afterEach(async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-async function start(extra: { basePort?: number; heartbeatMs?: number; authTimeoutMs?: number } = {}) {
+async function start(extra: { basePort?: number; heartbeatMs?: number; authTimeoutMs?: number; generate?: (p: string) => Promise<string> } = {}) {
   daemon = await startDaemon({
     home, basePort: extra.basePort ?? basePort(), now: () => new Date(clock),
-    heartbeatMs: extra.heartbeatMs ?? 60_000, authTimeoutMs: extra.authTimeoutMs,
+    heartbeatMs: extra.heartbeatMs ?? 60_000, authTimeoutMs: extra.authTimeoutMs, generate: extra.generate,
   })
   return daemon
 }
@@ -507,5 +507,88 @@ describe('images', () => {
     await start()
     const a = await agent()
     expect((await call(a, 'list', {})).result).toEqual([expect.objectContaining({ id: 'old', imageCount: 0 })])
+  })
+})
+
+describe('right-click replies', () => {
+  const REQ = { type: 'draft_reply', channel: 'x', sourceUrl: 'https://x.com/bob/status/42', author: 'bob', text: 'CI took two hours again' }
+
+  /** A generator the test settles by hand; `prompts` records what it was asked. */
+  function manual() {
+    const prompts: string[] = []
+    const pending: { resolve(s: string): void; reject(e: Error): void }[] = []
+    const generate = (p: string) => { prompts.push(p); return new Promise<string>((resolve, reject) => pending.push({ resolve, reject })) }
+    return { prompts, pending, generate }
+  }
+
+  async function ready(generate: (p: string) => Promise<string>) {
+    await start({ generate })
+    const key = await pairExt()
+    const { e } = await helloExt(key)
+    return e
+  }
+
+  it('accepts, drafts with the voice file, and stores a reply task', async () => {
+    const g = manual()
+    const e = await ready(g.generate)
+    fs.writeFileSync(path.join(home, 'voice.md'), 'I make a CI cache tool.')
+    e.send({ ...REQ, id: 'r1' })
+    expect(await e.next('draft_accepted')).toEqual({ type: 'draft_accepted', id: 'r1' })
+    await vi.waitFor(() => expect(g.pending).toHaveLength(1))
+    expect(g.prompts[0]).toContain('I make a CI cache tool.')
+    expect(g.prompts[0]).toContain('CI took two hours again')
+    g.pending[0].resolve('"Have you tried caching deps?"\n')
+    const done = await e.next('draft_done')
+    expect(done).toMatchObject({ id: 'r1', ok: true })
+    const a = await agent()
+    const tasks = (await call(a, 'list', {})).result
+    expect(tasks).toHaveLength(1)
+    expect(tasks[0]).toMatchObject({
+      id: done.taskId, agent: 'right-click', channel: 'x', kind: 'reply', status: 'pending',
+      body: 'Have you tried caching deps?', sourceUrl: REQ.sourceUrl, sourceSummary: REQ.text,
+    })
+  })
+
+  it('reports a failed or empty generation without creating a task', async () => {
+    const g = manual()
+    const e = await ready(g.generate)
+    e.send({ ...REQ, id: 'r1' })
+    await e.next('draft_accepted')
+    await vi.waitFor(() => expect(g.pending).toHaveLength(1))
+    g.pending[0].reject(new Error('cannot find command claude'))
+    expect(await e.next('draft_done')).toEqual({ type: 'draft_done', id: 'r1', ok: false, error: 'cannot find command claude' })
+    e.send({ ...REQ, id: 'r2' })
+    await e.next('draft_accepted')
+    await vi.waitFor(() => expect(g.pending).toHaveLength(2))
+    g.pending[1].resolve('  ""  ')
+    expect(await e.next('draft_done')).toMatchObject({ id: 'r2', ok: false, error: 'the AI returned an empty reply' })
+    const a = await agent()
+    expect((await call(a, 'list', {})).result).toEqual([])
+  })
+
+  it('refuses a second draft of the same post and a third at once', async () => {
+    const g = manual()
+    const e = await ready(g.generate)
+    e.send({ ...REQ, id: 'r1' })
+    await e.next('draft_accepted')
+    e.send({ ...REQ, id: 'r2' })
+    expect(await e.next('error')).toMatchObject({ message: 'already drafting a reply to this post' })
+    e.send({ ...REQ, id: 'r3', sourceUrl: 'https://x.com/bob/status/43' })
+    await e.next('draft_accepted')
+    e.send({ ...REQ, id: 'r4', sourceUrl: 'https://x.com/bob/status/44' })
+    expect(await e.next('error')).toMatchObject({ message: 'too many replies drafting; try again shortly' })
+  })
+
+  it('still stores the task when the extension left while drafting', async () => {
+    const g = manual()
+    const e = await ready(g.generate)
+    e.send({ ...REQ, id: 'r1' })
+    await e.next('draft_accepted')
+    await vi.waitFor(() => expect(g.pending).toHaveLength(1))
+    e.ws.close()
+    await e.closed
+    g.pending[0].resolve('Nice one')
+    const a = await agent()
+    await vi.waitFor(async () => expect((await call(a, 'list', {})).result).toHaveLength(1))
   })
 })
