@@ -28,14 +28,18 @@ function setup(source: Partial<TaskSource> = {}, tasks: StoredTask[] = [opened('
     lastError: vi.fn(() => null as 'version_mismatch' | null),
     fetchImage: vi.fn(async (_id: string, _i: number) => ({ ok: true as const, mime: 'image/png', chunks: ['AA=='] })),
   }
+  const compose = {
+    draft: vi.fn(async (_r: { notes: string; images: string[] }) => ({ ok: true as const, body: 'drafted' })),
+    open: vi.fn(async (_r: { text: string; images: { name: string; type: string; data: string }[] }) => ({ ok: true as const, filled: true as const })),
+  }
   let now = 1000
   const handle = createMessageHandler({
     source: src, conn,
     getSnapshot: async () => ({ tasks }),
-    refresh, bindings, openTab, now: () => now, extensionOrigin: EXT_ORIGIN,
+    refresh, bindings, openTab, now: () => now, extensionOrigin: EXT_ORIGIN, compose,
   })
   const asPanel = (m: Msg, sender: Sender = { url: `${EXT_ORIGIN}sidepanel.html` }) => handle(m, sender)
-  return { handle: asPanel, raw: handle, src, refresh, openTab, bindings, conn, setNow: (n: number) => { now = n } }
+  return { handle: asPanel, raw: handle, compose, src, refresh, openTab, bindings, conn, setNow: (n: number) => { now = n } }
 }
 
 describe('task:open', () => {
@@ -253,7 +257,7 @@ describe('task:open race', () => {
     const openTab = vi.fn(async () => { await bindings.bindTab(42, 't1', 1000); return 42 as number | undefined })
     const handle = createMessageHandler({
       source: s.src, conn: s.conn, getSnapshot: async () => ({ tasks: list }), refresh,
-      bindings: { ...bindings, bindTab: async () => {} } as typeof bindings, openTab, now: () => 1000, extensionOrigin: EXT_ORIGIN,
+      bindings: { ...bindings, bindTab: async () => {} } as typeof bindings, openTab, now: () => 1000, extensionOrigin: EXT_ORIGIN, compose: s.compose,
     })
     // wrap openTab to claim immediately once it is called
     let claimed: unknown
@@ -319,5 +323,25 @@ describe('misc', () => {
     expect(await s.handle({ type: 'task:reject', taskId: 't1' })).toEqual({ ok: false, error: 'cannot skip task in status posted' })
     expect(await s.handle({ type: 'task:edit', taskId: 't1', body: 'b' })).toEqual({ ok: true })
     expect(s.src.editText).toHaveBeenCalledWith('t1', 'b', undefined)
+  })
+})
+
+describe('compose:draft / compose:open', () => {
+  it('the side panel reaches the compose module', async () => {
+    const s = setup()
+    expect(await s.handle({ type: 'compose:draft', notes: 'n', images: ['A'] })).toEqual({ ok: true, body: 'drafted' })
+    expect(s.compose.draft).toHaveBeenCalledWith({ notes: 'n', images: ['A'] })
+    expect(await s.handle({ type: 'compose:open', text: 't', images: [] })).toEqual({ ok: true, filled: true })
+    expect(s.compose.open).toHaveBeenCalledWith({ text: 't', images: [] })
+  })
+
+  it('both are refused from a content script and from a sender without url', async () => {
+    const s = setup()
+    for (const sender of [{ url: 'https://x.com/home', tab: { id: 1 } }, {}]) {
+      expect(await s.raw({ type: 'compose:draft', notes: 'n', images: [] }, sender)).toEqual({ ok: false, error: 'Not allowed from a page' })
+      expect(await s.raw({ type: 'compose:open', text: 't', images: [] }, sender)).toEqual({ ok: false, error: 'Not allowed from a page' })
+    }
+    expect(s.compose.draft).not.toHaveBeenCalled()
+    expect(s.compose.open).not.toHaveBeenCalled()
   })
 })

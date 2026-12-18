@@ -4,6 +4,7 @@ import type { StoredTask } from '@crier/protocol'
 import type { DaemonConnection } from '../connection/client'
 import type { Binding, Bindings } from './bindings'
 import type { Snapshot } from './snapshot'
+import type { createPanelCompose } from './panelCompose'
 
 export type Msg =
   | { type: 'tasks:get' }
@@ -20,6 +21,10 @@ export type Msg =
   | { type: 'conn:state' }
   | { type: 'conn:pair'; code: string }
   | { type: 'conn:unpair' }
+  /** Side panel: draft an X post with the local AI from notes and screenshots (base64 JPEG). */
+  | { type: 'compose:draft'; notes: string; images: string[] }
+  /** Side panel: open X's composer and fill it with this post. */
+  | { type: 'compose:open'; text: string; images: { name: string; type: string; data: string }[] }
 
 export interface Sender {
   tab?: { id?: number }
@@ -38,12 +43,14 @@ export interface HandlerDeps {
   now(): number
   /** Origin of the extension's own pages, e.g. `chrome-extension://<id>/`. */
   extensionOrigin: string
+  compose: Pick<ReturnType<typeof createPanelCompose>, 'draft' | 'open'>
 }
 
 type Result = { ok: true } | { ok: false; error: string }
 
 const EXTENSION_PAGE_ONLY = new Set<Msg['type']>([
   'tasks:get', 'tasks:refresh', 'task:open', 'task:reject', 'task:edit', 'task:link', 'conn:pair', 'conn:unpair',
+  'compose:draft', 'compose:open',
 ])
 
 const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -177,6 +184,10 @@ export function createMessageHandler(d: HandlerDeps) {
       case 'conn:unpair':
         await d.conn.unpair()
         return { ok: true }
+      case 'compose:draft':
+        return d.compose.draft({ notes: msg.notes, images: msg.images })
+      case 'compose:open':
+        return d.compose.open({ text: msg.text, images: msg.images })
     }
   }, { openTask })
 }

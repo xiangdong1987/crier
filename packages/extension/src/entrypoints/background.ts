@@ -6,6 +6,7 @@ import { createMessageHandler, type Msg } from '../background/messages'
 import { applySnapshot, type SnapshotStore, type Snapshot } from '../background/snapshot'
 import { createReplyMenu, type ReplyTarget } from '../background/replyMenu'
 import { createComposeMenu } from '../background/composeMenu'
+import { createPanelCompose } from '../background/panelCompose'
 import { t } from '../i18n'
 import { createDaemonConnection, type ConnectionDeps } from '../connection/client'
 import { createDaemonSource } from '../core/source'
@@ -100,6 +101,19 @@ export default defineBackground(() => {
     await browser.alarms.create(RECONNECT_ALARM, { periodInMinutes: 0.5 })
   }
 
+  const panelCompose = createPanelCompose({
+    connected: () => conn.state() === 'connected',
+    supports: (f) => conn.supports(f),
+    draftPost: (req) => conn.draftPost(req),
+    openTab: async (url) => (await browser.tabs.create({ url })).id,
+    load: (tabId, req) => browser.tabs.sendMessage(tabId, { type: 'crier:composeLoad', ...req }) as Promise<true | 'copied' | false>,
+    setTimer: (fn, ms) => {
+      const h = setTimeout(fn, ms)
+      return () => clearTimeout(h)
+    },
+    newId: () => crypto.randomUUID(),
+  })
+
   const handle = createMessageHandler({
     source,
     conn,
@@ -109,6 +123,7 @@ export default defineBackground(() => {
     openTab: async (url) => (await browser.tabs.create({ url })).id,
     now: () => Date.now(),
     extensionOrigin: browser.runtime.getURL('/' as never),
+    compose: panelCompose,
   })
 
   const toast = async (tabId: number, text: string, kind?: 'busy' | 'ok') => {
@@ -155,6 +170,7 @@ export default defineBackground(() => {
   conn.onDraftDone((m) => {
     void replyMenu.onDone(m).catch(() => {})
     void composeMenu.onDone(m).catch(() => {})
+    panelCompose.onDone(m)
   })
   browser.contextMenus.onClicked.addListener((info, tab) => {
     if (tab?.id === undefined) return
