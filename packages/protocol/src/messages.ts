@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { MAX_POST_IMAGES, POST_IMAGE_MAX_B64 } from './limits'
 import { StoredTaskSchema, bodyField, titleField, httpUrl, TASK_STATUSES, MAX_IMAGES, IMAGE_MIME, type StoredTask, type TaskStatus } from './task'
 
 /** The development build's ID, pinned by the public key in its manifest (load unpacked). */
@@ -11,11 +12,7 @@ export const EXTENSION_IDS: readonly string[] = [EXTENSION_ID]
 /** HTTP path (POST) where the Crier extension fetches a pairing code without a terminal. */
 export const AUTO_PAIR_PATH = '/pair-code'
 
-/** Feature flag the daemon lists in `welcome.features` when it can draft posts. */
-export const FEATURE_DRAFT_POST = 'draft_post'
-export const MAX_POST_IMAGES = 4
-/** Max base64 length of one draft_post_image `data` (a downscaled JPEG). */
-export const POST_IMAGE_MAX_B64 = 240_000
+export { FEATURE_DRAFT_POST, MAX_POST_IMAGES, POST_IMAGE_MAX_B64 } from './limits'
 
 export type ExtToDaemon =
   | { type: 'hello'; key: string }

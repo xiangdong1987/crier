@@ -1,4 +1,4 @@
-import { POST_IMAGE_MAX_B64 } from '@crier/protocol'
+import { POST_IMAGE_MAX_B64 } from '@crier/protocol/limits'
 import { X_SELECTORS } from '../platforms/x/selectors'
 
 export interface Composer { box: HTMLElement; root: Element }
