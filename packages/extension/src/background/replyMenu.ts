@@ -1,5 +1,6 @@
 import { t } from '../i18n'
 import type { DraftDone } from '../connection/client'
+import type { ToastKind } from '../content/toast'
 
 export interface ReplyTarget { sourceUrl: string; author: string; text: string }
 
@@ -7,7 +8,7 @@ export interface ReplyMenuDeps {
   /** The post under the last right-click in that tab, from its content script; null when there is none. */
   getTarget(tabId: number): Promise<ReplyTarget | null>
   /** Show a message in that tab; implementations fall back to a system notification when the tab cannot show it. */
-  toast(tabId: number, text: string, busy?: boolean): Promise<void>
+  toast(tabId: number, text: string, kind?: ToastKind): Promise<void>
   draftReply(req: ReplyTarget & { id: string }): Promise<{ ok: true } | { ok: false; error: string }>
   openTask(taskId: string): Promise<{ ok: true } | { ok: false; error: string }>
   /**
@@ -40,7 +41,7 @@ export function createReplyMenu(d: ReplyMenuDeps) {
     if (!r.ok) { await d.toast(tabId, t('replyFailed', { msg: r.error })); return }
     asked.set(id, { tabId, sourceUrl: target.sourceUrl })
     // Spins until onDone replaces it with the outcome.
-    await d.toast(tabId, t('replyDrafting'), true)
+    await d.toast(tabId, t('replyDrafting'), 'busy')
   }
 
   async function onDone(m: DraftDone): Promise<void> {
@@ -49,11 +50,11 @@ export function createReplyMenu(d: ReplyMenuDeps) {
     const baseline = m.ok && m.taskId && from && m.body ? await d.fillHere(from.tabId, from.sourceUrl, m.body).catch(() => null) : null
     if (baseline && m.taskId && from) {
       await d.adoptTab(from.tabId, m.taskId, from.sourceUrl, baseline).catch(() => {})
-      await d.toast(from.tabId, t('filled'))
+      await d.toast(from.tabId, t('filled'), 'ok')
       return
     }
     const r = m.ok && m.taskId ? await d.openTask(m.taskId) : { ok: false as const, error: m.error ?? 'unknown error' }
-    if (from) await d.toast(from.tabId, r.ok ? t('replyOpened') : t('replyFailed', { msg: r.error }))
+    if (from) await (r.ok ? d.toast(from.tabId, t('replyOpened'), 'ok') : d.toast(from.tabId, t('replyFailed', { msg: r.error })))
   }
 
   return { onClick, onDone }
