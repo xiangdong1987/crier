@@ -214,6 +214,15 @@ describe('side panel', () => {
     expect(send).toHaveBeenCalledWith({ type: 'task:open', taskId: 't1' })
   })
 
+  it('an opened task can be edited too', async () => {
+    reply([task({ status: 'opened' })])
+    const w = await mountApp()
+    await w.get('[data-testid=edit]').trigger('click')
+    await w.get('[data-testid=body-input]').setValue('Better reply')
+    await w.get('[data-testid=save]').trigger('click')
+    expect(send).toHaveBeenCalledWith({ type: 'task:edit', taskId: 't1', body: 'Better reply' })
+  })
+
   it('manual link: rejects non-http(s), sends valid ones', async () => {
     reply([task({ status: 'opened' })])
     const w = await mountApp()

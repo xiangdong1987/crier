@@ -131,6 +131,7 @@ async function submitLink() {
         </template>
         <template v-else>
           <button class="btn btn-primary" data-testid="reopen" @click="go()">{{ t('reopen') }}</button>
+          <button class="btn btn-secondary" data-testid="edit" @click="startEdit">{{ t('edit') }}</button>
           <button class="btn btn-secondary" data-testid="manual" @click="linking = !linking">{{ t('manualLink') }}</button>
         </template>
         <button class="btn btn-ghost" data-testid="reject" @click="skip">{{ t('reject') }}</button>
