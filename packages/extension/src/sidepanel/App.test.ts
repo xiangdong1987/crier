@@ -5,6 +5,7 @@ import { mkTask } from '../core/testing'
 
 const send = vi.fn()
 const watchers = new Set<() => void>()
+vi.mock('../core/imageEncode', () => ({ encodeForAi: vi.fn(async () => 'QQ==') }))
 vi.mock('./api', () => ({
   send: (m: unknown) => send(m),
   openSettings: vi.fn(),
@@ -246,5 +247,18 @@ describe('side panel', () => {
     expect(w.text()).toContain('来自 Claude Code')
     expect(w.text()).toContain('还剩 31 小时')
     expect(w.get('[data-testid=reason]').text()).toBe('AI 的理由：帖子在找工具')
+  })
+
+  it('X icon opens the dialog (not shown while setup is needed)', async () => {
+    reply([], { state: 'unpaired' })
+    const hidden = await mountApp()
+    expect(hidden.find('[data-testid="open-compose"]').exists()).toBe(false)
+    reply([task()])
+    const w = await mountApp()
+    expect(w.find('[data-testid="compose-dialog"]').exists()).toBe(false)
+    await w.find('[data-testid="open-compose"]').trigger('click')
+    expect(w.find('[data-testid="compose-dialog"]').exists()).toBe(true)
+    await w.find('[data-testid="close"]').trigger('click')
+    expect(w.find('[data-testid="compose-dialog"]').exists()).toBe(false)
   })
 })

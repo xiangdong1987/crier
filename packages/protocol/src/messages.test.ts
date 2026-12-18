@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DaemonToExtSchema, ExtToDaemonSchema, PROTOCOL_VERSION } from './index.ts'
+import { DaemonToExtSchema, ExtToDaemonSchema, PROTOCOL_VERSION, POST_IMAGE_MAX_B64 } from './index.ts'
 
 describe('message schemas', () => {
   it('parses every ext->daemon message', () => {
@@ -51,5 +51,23 @@ describe('message schemas', () => {
     expect(DaemonToExtSchema.safeParse({ type: 'nope' }).success).toBe(false)
     expect(DaemonToExtSchema.safeParse({ type: 'error', code: 'zzz', message: 'm' }).success).toBe(false)
     expect(DaemonToExtSchema.safeParse({ type: 'ack', id: '1', status: 'bogus' }).success).toBe(false)
+  })
+})
+
+describe('draft_post messages', () => {
+  it('accepts draft_post and draft_post_image', () => {
+    expect(ExtToDaemonSchema.safeParse({ type: 'draft_post_image', id: 'a', index: 3, mediaType: 'image/jpeg', data: 'QUJD' }).success).toBe(true)
+    expect(ExtToDaemonSchema.safeParse({ type: 'draft_post', id: 'a', channel: 'x', notes: 'ship it', imageCount: 0 }).success).toBe(true)
+    expect(ExtToDaemonSchema.safeParse({ type: 'draft_post', id: 'a', channel: 'x', notes: '', imageCount: 2 }).success).toBe(true)
+  })
+  it('rejects too many images and oversized or wrong-type images', () => {
+    expect(ExtToDaemonSchema.safeParse({ type: 'draft_post', id: 'a', channel: 'x', notes: 'x', imageCount: 5 }).success).toBe(false)
+    expect(ExtToDaemonSchema.safeParse({ type: 'draft_post_image', id: 'a', index: 4, mediaType: 'image/jpeg', data: 'QQ==' }).success).toBe(false)
+    expect(ExtToDaemonSchema.safeParse({ type: 'draft_post_image', id: 'a', index: 0, mediaType: 'image/jpeg', data: 'A'.repeat(POST_IMAGE_MAX_B64 + 1) }).success).toBe(false)
+    expect(ExtToDaemonSchema.safeParse({ type: 'draft_post_image', id: 'a', index: 0, mediaType: 'image/png', data: 'QQ==' }).success).toBe(false)
+  })
+  it('welcome may carry features', () => {
+    expect(DaemonToExtSchema.parse({ type: 'welcome', protocolVersion: 3, features: ['draft_post'] })).toMatchObject({ features: ['draft_post'] })
+    expect(DaemonToExtSchema.safeParse({ type: 'welcome', protocolVersion: 3 }).success).toBe(true)
   })
 })

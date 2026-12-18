@@ -92,6 +92,10 @@ On x.com, right-click a post and choose **Crier: AI reply to this post**. The da
 - Write your voice in `~/.crier/voice.md`: who you are, what you make, the tone, the language, and when it is fine to mention your product. Without it replies are short, helpful, not promotional, in the language of the post.
 - Up to 2 replies are drafted at a time, and only one per post.
 
+## Write a post in X's compose box
+
+- On x.com, jot notes and paste screenshots in the post box, right-click inside it and choose **Crier: AI write this post**. Your local AI reads the notes, screenshots and links and replaces the notes with the post; you check it and press Post yourself.
+
 ## Tools
 
 | Tool | What it does |

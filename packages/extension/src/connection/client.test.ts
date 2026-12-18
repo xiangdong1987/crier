@@ -23,6 +23,7 @@ class FakeDaemon {
   /** When false, action messages get no reply (to test timeouts). */
   replies = true
   protocolVersion = PROTOCOL_VERSION
+  features: string[] | undefined = undefined
 
   get live() { return this.sockets.filter((s) => s.readyState === 1) }
 }
@@ -60,7 +61,7 @@ class FakeWS implements WebSocketLike {
     switch (m.type) {
       case 'hello':
         if (m.key !== daemon.key) { this.push({ type: 'error', code: 'bad_key', message: 'key rejected' }); this.serverClose(); return }
-        this.push({ type: 'welcome', protocolVersion: daemon.protocolVersion })
+        this.push({ type: 'welcome', protocolVersion: daemon.protocolVersion, ...(daemon.features ? { features: daemon.features } : {}) })
         this.push({ type: 'snapshot', tasks: daemon.tasks })
         return
       case 'pair':
@@ -79,6 +80,13 @@ class FakeWS implements WebSocketLike {
       case 'draft_reply':
         if (!daemon.replies) return
         if (m.id === 'busy') { this.push({ type: 'error', code: 'bad_request', message: 'already drafting a reply to this post' }); return }
+        this.push({ type: 'draft_accepted', id: m.id })
+        return
+      case 'draft_post_image':
+        return
+      case 'draft_post':
+        if (!daemon.replies) return
+        if (m.id === 'busy') { this.push({ type: 'error', code: 'bad_request', message: 'already drafting a post' }); return }
         this.push({ type: 'draft_accepted', id: m.id })
         return
       default:
@@ -381,6 +389,37 @@ describe('daemon connection', () => {
     expect(await s.conn.draftReply({ id: 'r1', ...req })).toEqual({ ok: true })
     expect(daemon.received.at(-1)).toEqual({ type: 'draft_reply', channel: 'x', id: 'r1', ...req })
     expect(await s.conn.draftReply({ id: 'busy', ...req })).toEqual({ ok: false, error: 'already drafting a reply to this post' })
+  })
+
+  it('supports() reflects welcome.features, false offline, and resets on reconnect', async () => {
+    daemon.features = ['draft_post']
+    const s = await connected()
+    expect(s.conn.supports('draft_post')).toBe(true)
+    expect(s.conn.supports('other')).toBe(false)
+    daemon.features = undefined
+    daemon.live[0].serverClose()
+    expect(s.conn.supports('draft_post')).toBe(false)
+    s.t.fire(RECONNECT_MS)
+    await flush()
+    expect(s.conn.state()).toBe('connected')
+    expect(s.conn.supports('draft_post')).toBe(false)
+  })
+
+  it('draftPost sends each image then draft_post, resolving on draft_accepted or the daemon error', async () => {
+    const s = await connected()
+    expect(await s.conn.draftPost({ id: 'p1', notes: 'n', images: ['AAA', 'BBB'] })).toEqual({ ok: true })
+    expect(daemon.received.slice(-3)).toEqual([
+      { type: 'draft_post_image', id: 'p1', index: 0, mediaType: 'image/jpeg', data: 'AAA' },
+      { type: 'draft_post_image', id: 'p1', index: 1, mediaType: 'image/jpeg', data: 'BBB' },
+      { type: 'draft_post', id: 'p1', channel: 'x', notes: 'n', imageCount: 2 },
+    ])
+    expect(await s.conn.draftPost({ id: 'busy', notes: 'n', images: [] })).toEqual({ ok: false, error: 'already drafting a post' })
+  })
+
+  it('draftPost while offline fails fast without sending', async () => {
+    const s = setup()
+    expect(await s.conn.draftPost({ id: 'p', notes: 'n', images: ['A'] })).toEqual({ ok: false, error: 'offline' })
+    expect(daemon.received).toEqual([])
   })
 
   it('draft_done goes to its listeners and does not disturb a request in flight', async () => {

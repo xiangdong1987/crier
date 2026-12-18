@@ -79,4 +79,11 @@ describe('reply menu', () => {
     expect(d.openTask).toHaveBeenCalledWith('t9')
     expect(d.adoptTab).not.toHaveBeenCalled()
   })
+
+  it('replyMenu ignores ids it did not issue', async () => {
+    const { d, menu } = setup()
+    await menu.onDone({ type: 'draft_done', id: 'other', ok: true, body: 'x' })
+    expect(d.openTask).not.toHaveBeenCalled()
+    expect(d.toast).not.toHaveBeenCalled()
+  })
 })

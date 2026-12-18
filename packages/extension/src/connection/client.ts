@@ -50,6 +50,10 @@ export interface DaemonConnection {
   fetchImage(id: string, index: number): Promise<ImageResult>
   /** Ask the daemon to draft a reply with the local AI; resolves once accepted. The result arrives via onDraftDone. */
   draftReply(req: { id: string; sourceUrl: string; author: string; text: string }): Promise<{ ok: true } | { ok: false; error: string }>
+  /** Ask the daemon to draft a post (base64 JPEG images, at most MAX_POST_IMAGES); resolves once accepted. The result arrives via onDraftDone. */
+  draftPost(req: { id: string; notes: string; images: string[] }): Promise<{ ok: true } | { ok: false; error: string }>
+  /** Whether the connected daemon announced `feature` in its welcome; false while not connected. */
+  supports(feature: string): boolean
   onDraftDone(fn: (m: DraftDone) => void): () => void
   onSnapshot(fn: (tasks: StoredTask[]) => void): () => void
   onState(fn: (s: ConnState) => void): () => void
@@ -84,6 +88,7 @@ function parse(data: unknown): DaemonToExt | null {
 export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
   let st: ConnState = 'connecting'
   let lastError: ConnError | null = null
+  let features = new Set<string>()
   let ws: WebSocketLike | null = null
   let generation = 0
   let connecting: Promise<void> | null = null
@@ -181,6 +186,7 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
   function dropped(sock: WebSocketLike, immediate = false) {
     if (ws !== sock) return
     ws = null
+    features = new Set()
     failWaiter('disconnected')
     setState('offline')
     if (immediate) void connect().catch(() => {})
@@ -211,6 +217,7 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
   function closeCurrent() {
     const sock = ws
     ws = null
+    features = new Set()
     failWaiter('disconnected')
     if (sock) {
       sock.onclose = sock.onerror = sock.onmessage = null
@@ -284,6 +291,7 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
       }
       if (r.reply.type === 'welcome') {
         lastError = null
+        features = new Set(r.reply.features ?? [])
         adopt(r)
         if (port !== saved.port) await d.storage.set({ [KEY]: { ...saved, port } })
         return
@@ -348,7 +356,7 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
    * Send `msg` and feed replies to `accept` until it says done. One request at a time (FIFO);
    * a lost reply times out and drops the socket, since a late reply could be mis-paired with the next request.
    */
-  function exchange<T>(msg: ExtToDaemon, accept: (m: DaemonToExt, finish: (v: T) => void) => 'done' | 'more' | 'bad', failed: (error: string) => T): Promise<T> {
+  function exchange<T>(msg: ExtToDaemon, accept: (m: DaemonToExt, finish: (v: T) => void) => 'done' | 'more' | 'bad', failed: (error: string) => T, before: ExtToDaemon[] = []): Promise<T> {
     const run = (): Promise<T> =>
       new Promise((resolve) => {
         const sock = ws
@@ -370,6 +378,7 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
         }
         waiter = w
         try {
+          for (const b of before) sock.send(JSON.stringify(b))
           sock.send(JSON.stringify(msg))
         } catch {
           waiter = null
@@ -413,6 +422,16 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
     }, (error) => ({ ok: false, error }))
   }
 
+  function draftPost(req: { id: string; notes: string; images: string[] }): Promise<{ ok: true } | { ok: false; error: string }> {
+    const images: ExtToDaemon[] = req.images.map((data, index) => ({ type: 'draft_post_image', id: req.id, index, mediaType: 'image/jpeg', data }))
+    return exchange<{ ok: true } | { ok: false; error: string }>({ type: 'draft_post', id: req.id, channel: 'x', notes: req.notes, imageCount: req.images.length }, (m, finish) => {
+      if (m.type === 'draft_accepted') finish({ ok: true })
+      else if (m.type === 'error') finish({ ok: false, error: m.message })
+      else return 'bad'
+      return 'done'
+    }, (error) => ({ ok: false, error }), images)
+  }
+
   return {
     state: () => st,
     lastError: () => lastError,
@@ -422,6 +441,8 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
     send,
     fetchImage,
     draftReply,
+    draftPost,
+    supports: (feature) => st === 'connected' && features.has(feature),
     onDraftDone(fn) {
       draftFns.add(fn)
       return () => draftFns.delete(fn)

@@ -2,7 +2,31 @@ import { browser } from 'wxt/browser'
 import { runOnPage, type RunnerDeps } from '../content/runner'
 import { showToast } from '../content/toast'
 import { fillReplyHere, trackContextTarget } from '../content/replyTarget'
+import { boxStillHasNotes, readComposer, fillComposer, trackComposeTarget, waitForComposer } from '../content/composer'
+import { encodeForAi } from '../core/imageEncode'
 import { xAdapter } from '../platforms/x/adapter'
+
+async function encodeImage(url: string): Promise<string | null> {
+  try {
+    return await encodeForAi(await (await fetch(url)).blob())
+  } catch {
+    return null
+  }
+}
+
+/** Hands the images to x-attach.content.ts (page world), the only place X accepts them; true once its tiles showed. */
+function attachInPage(images: unknown[]): Promise<boolean> {
+  return new Promise((resolve) => {
+    const id = crypto.randomUUID()
+    const done = (ok: boolean) => { clearTimeout(timer); window.removeEventListener('message', onReply); resolve(ok) }
+    const onReply = (e: MessageEvent) => {
+      if (e.source === window && e.data?.type === 'crier:attached' && e.data.id === id) done(e.data.ok === true)
+    }
+    const timer = setTimeout(() => done(false), 10_000)
+    window.addEventListener('message', onReply)
+    window.postMessage({ type: 'crier:attach', id, images }, location.origin)
+  })
+}
 
 export default defineContentScript({
   matches: [
@@ -38,8 +62,44 @@ export default defineContentScript({
     void runOnPage(deps)
     // Right-click replies (X only): the background asks for the post under the last right-click and shows toasts here.
     const readTarget = xAdapter.matches(location.href) ? trackContextTarget(document) : () => null
-    browser.runtime.onMessage.addListener((msg: { type?: string; text?: string; sourceUrl?: string; kind?: string }, _sender, sendResponse) => {
+    const composeTarget = xAdapter.matches(location.href) ? trackComposeTarget(document) : () => null
+    browser.runtime.onMessage.addListener((msg: { type?: string; images?: { name: string; type: string; data: string }[]; text?: string; notes?: string; sourceUrl?: string; kind?: string }, _sender, sendResponse) => {
       if (msg.type === 'crier:target') { sendResponse(readTarget()); return }
+      if (msg.type === 'crier:composeRead') {
+        const c = composeTarget()
+        if (!c) { sendResponse(null); return }
+        const { notes, imageUrls } = readComposer(c)
+        void Promise.all(imageUrls.map(encodeImage)).then((all) => {
+          const images = all.filter((b): b is string => !!b)
+          sendResponse({ notes, images, skipped: all.length - images.length })
+        })
+        return true
+      }
+      if (msg.type === 'crier:composeFill' && typeof msg.text === 'string') {
+        const text = msg.text
+        const c = composeTarget()
+        // Typing since the notes were read wins over the AI's post: it goes to the clipboard instead.
+        if (c && boxStillHasNotes(c.box, msg.notes ?? '') && fillComposer(c.box, text)) { sendResponse(true); return }
+        navigator.clipboard.writeText(text).then(() => sendResponse('copied'), () => sendResponse(false))
+        return true
+      }
+      if (msg.type === 'crier:composeLoad' && typeof msg.text === 'string' && xAdapter.matches(location.href)) {
+        const text = msg.text
+        const images = Array.isArray(msg.images) ? msg.images : []
+        const copy = () => navigator.clipboard.writeText(text).then(() => 'copied' as const, () => false as const)
+        void (async () => {
+          try {
+            const c = await waitForComposer(document, 15_000)
+            // The compose page is freshly opened: anything already in the box is the owner's own typing.
+            if (!c || !boxStillHasNotes(c.box, '') || !fillComposer(c.box, text)) return sendResponse(await copy())
+            if (images.length && !(await attachInPage(images))) return sendResponse(await copy())
+            sendResponse(true)
+          } catch {
+            sendResponse(await copy())
+          }
+        })()
+        return true
+      }
       if (msg.type === 'crier:fillReply' && typeof msg.text === 'string' && typeof msg.sourceUrl === 'string') {
         const filled = xAdapter.matches(location.href) && fillReplyHere(document, location.href, msg.sourceUrl, msg.text)
         sendResponse(filled ? { baseline: [...xAdapter.baselineLinks(document)] } : null)
