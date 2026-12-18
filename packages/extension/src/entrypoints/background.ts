@@ -145,6 +145,10 @@ export default defineBackground(() => {
     fill: (tabId, text) => browser.tabs.sendMessage(tabId, { type: 'crier:composeFill', text }) as Promise<true | 'copied' | false>,
     toast,
     newId: () => crypto.randomUUID(),
+    setTimer: (fn, ms) => {
+      const h = setTimeout(fn, ms)
+      return () => clearTimeout(h)
+    },
   })
   conn.onDraftDone((m) => {
     void replyMenu.onDone(m).catch(() => {})

@@ -12,16 +12,21 @@ export interface ComposeMenuDeps {
   fill(tabId: number, text: string): Promise<true | 'copied' | false>
   toast(tabId: number, text: string, kind?: ToastKind): Promise<void>
   newId(): string
+  /** Run fn after ms; returns a cancel function. */
+  setTimer(fn: () => void, ms: number): () => void
 }
+
+/** Longer than the daemon's 90 s generation timeout, so a normal result always arrives first. */
+const PENDING_MS = 100_000
 
 /** Right-click "AI write this post" in X's compose box: ask the daemon to draft from the notes, then fill the box. */
 export function createComposeMenu(d: ComposeMenuDeps) {
   /** Request id -> the tab that asked. A tab has at most one draft in flight. */
-  const asked = new Map<string, number>()
+  const asked = new Map<string, { tabId: number; cancel: () => void }>()
 
   async function onClick(tabId: number): Promise<void> {
     if (!d.supports(FEATURE_DRAFT_POST)) { await d.toast(tabId, t('composeUpdate')); return }
-    if ([...asked.values()].includes(tabId)) {
+    if ([...asked.values()].some((a) => a.tabId === tabId)) {
       await d.toast(tabId, t('composeFailed', { msg: 'already writing a post here' }))
       return
     }
@@ -36,9 +41,15 @@ export function createComposeMenu(d: ComposeMenuDeps) {
     if (!got) { await d.toast(tabId, t('composeNotHere')); return }
     if (!got.notes.trim() && got.images.length === 0) { await d.toast(tabId, t('composeEmpty')); return }
     const id = d.newId()
-    asked.set(id, tabId)
+    // If the daemon dies mid-draft no draft_done ever comes; free the tab instead of blocking it forever.
+    const cancel = d.setTimer(() => {
+      if (!asked.delete(id)) return
+      void d.toast(tabId, t('composeFailed', { msg: 'no answer from the local AI' })).catch(() => {})
+    }, PENDING_MS)
+    asked.set(id, { tabId, cancel })
     const r = await d.draftPost({ id, notes: got.notes, images: got.images }).catch((e: unknown) => ({ ok: false as const, error: String(e) }))
     if (!r.ok) {
+      cancel()
       asked.delete(id)
       await d.toast(tabId, t('composeFailed', { msg: r.error }))
       return
@@ -48,9 +59,11 @@ export function createComposeMenu(d: ComposeMenuDeps) {
   }
 
   async function onDone(m: DraftDone): Promise<void> {
-    const tabId = asked.get(m.id)
-    if (tabId === undefined) return
+    const pending = asked.get(m.id)
+    if (!pending) return
+    pending.cancel()
     asked.delete(m.id)
+    const { tabId } = pending
     if (!m.ok || !m.body) { await d.toast(tabId, t('composeFailed', { msg: m.error ?? 'unknown error' })); return }
     const filled = await d.fill(tabId, m.body).catch(() => false as const)
     if (filled === true) await d.toast(tabId, t('filled'), 'ok')

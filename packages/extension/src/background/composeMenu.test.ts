@@ -11,6 +11,7 @@ function setup(over: Partial<ComposeMenuDeps> = {}) {
     fill: vi.fn(async () => true as true | 'copied' | false),
     toast: vi.fn(async () => {}),
     newId: () => 'c1',
+    setTimer: vi.fn(() => () => {}),
     ...over,
   } as ComposeMenuDeps & Record<string, ReturnType<typeof vi.fn>>
   return { d, menu: createComposeMenu(d) }
@@ -102,5 +103,20 @@ describe('compose menu', () => {
     await menu.onDone({ type: 'draft_done', id: 'c1', ok: true, body: 'b' })
     await menu.onClick(7)
     expect(d.draftPost).toHaveBeenCalledTimes(2)
+  })
+
+  it('a draft that never answers frees the tab', async () => {
+    let n = 0
+    let fire = () => {}
+    const { d, menu } = setup({ newId: () => `c${++n}`, setTimer: vi.fn((fn: () => void) => { fire = fn; return () => {} }) })
+    await menu.onClick(7)
+    expect(d.setTimer).toHaveBeenCalledWith(expect.any(Function), 100_000)
+    fire()
+    await Promise.resolve()
+    expect(d.toast).toHaveBeenLastCalledWith(7, expect.stringContaining('no answer from the local AI'))
+    await menu.onClick(7)
+    expect(d.draftPost).toHaveBeenCalledTimes(2)
+    await menu.onDone({ type: 'draft_done', id: 'c1', ok: true, body: 'late' })
+    expect(d.fill).not.toHaveBeenCalled()
   })
 })
