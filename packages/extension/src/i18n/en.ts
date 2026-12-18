@@ -31,6 +31,8 @@ export const en = {
   composePostOnX: 'Post on X',
   composeImageType: 'Only PNG, JPEG or WebP images',
   composeOpenedX: 'Opened X with your post. Check it, then press Post.',
+  composeImageTooBig: 'Images must be under 5 MB',
+  composeTooMany: 'Up to 4 images',
   composeCopiedX: 'Opened X; your post is on the clipboard, paste it there',
   copyFailed: 'Copy failed, please copy the text from the side panel.',
   pasteFromPanel: 'Draft is on your clipboard from the side panel — paste it.',

@@ -3,15 +3,17 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { encodeForAi } from '../core/imageEncode'
 import { t } from '../i18n'
 import { send } from './api'
-import { fileToBase64 } from './files'
+import { copyText, fileToBase64 } from './files'
 
+const props = defineProps<{ state?: string; lastError?: string | null }>()
 const emit = defineEmits<{ close: [] }>()
 
 const MAX_IMAGES = 4
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 const ALLOWED = ['image/png', 'image/jpeg', 'image/webp']
 
 type Draft = { ok: true; body: string } | { ok: false; error: string }
-type Open = { ok: true; filled: boolean } | { ok: false; error: string }
+type Open = { ok: true; result: 'filled' | 'copied' | 'opened' } | { ok: false; error: string }
 
 const root = ref<HTMLElement | null>(null)
 const picker = ref<HTMLInputElement | null>(null)
@@ -51,10 +53,14 @@ function addFiles(files: File[]) {
   clearMessages()
   const ok = files.filter((f) => ALLOWED.includes(f.type))
   if (ok.length < files.length) error.value = t('composeImageType')
-  for (const file of ok) {
-    if (images.value.length >= MAX_IMAGES) break
+  const small = ok.filter((f) => f.size <= MAX_IMAGE_BYTES)
+  if (small.length < ok.length) error.value = t('composeImageTooBig')
+  let dropped = false
+  for (const file of small) {
+    if (images.value.length >= MAX_IMAGES) { dropped = true; break }
     images.value.push({ file, url: URL.createObjectURL(file) })
   }
+  if (dropped) error.value = t('composeTooMany')
 }
 
 function onPaste(e: ClipboardEvent) {
@@ -81,17 +87,24 @@ function removeImage(i: number) {
 }
 
 async function polish() {
-  if (busy.value) return
+  if (busy.value || posting.value) return
   clearMessages()
   busy.value = true
   try {
     const encoded = await Promise.all(images.value.map((i) => encodeForAi(i.file)))
-    const r = (await send({
-      type: 'compose:draft', notes: notes.value, images: encoded.filter((x): x is string => !!x),
-    })) as Draft | undefined
-    if (r?.ok) result.value = r.body
-    else if (r?.error === 'empty') error.value = t('composeEmpty')
-    else if (r?.error === 'update') error.value = t('composeUpdate')
+    const copies = encoded.filter((x): x is string => !!x)
+    const skipped = encoded.length - copies.length
+    const r = (await send({ type: 'compose:draft', notes: notes.value, images: copies })) as Draft | undefined
+    const skippedNote = skipped ? t('composeSkipped', { n: skipped }) : ''
+    if (r?.ok) {
+      result.value = r.body
+      if (skipped) info.value = skippedNote.trim()
+    } else if (r?.error === 'empty') {
+      error.value = skipped ? skippedNote.trim() : t('composeEmpty')
+    } else if (r?.error === 'update') error.value = t('composeUpdate')
+    else if (r?.error === 'offline' || (props.state === 'offline' && props.lastError === 'version_mismatch')) {
+      error.value = props.lastError === 'version_mismatch' ? t('versionMismatch') : t('offline')
+    }
     else error.value = t('composeFailed', { msg: r?.error ?? 'no answer' })
   } catch (e) {
     error.value = t('composeFailed', { msg: e instanceof Error ? e.message : String(e) })
@@ -100,8 +113,12 @@ async function polish() {
   }
 }
 
+async function copyResult() {
+  if (result.value !== null) await copyText(result.value)
+}
+
 async function postOnX() {
-  if (posting.value || result.value === null) return
+  if (busy.value || posting.value || result.value === null) return
   clearMessages()
   posting.value = true
   try {
@@ -109,13 +126,14 @@ async function postOnX() {
       name: file.name, type: file.type, data: await fileToBase64(file),
     })))
     const r = (await send({ type: 'compose:open', text: result.value, images: files })) as Open | undefined
-    if (r?.ok && r.filled) {
+    if (r?.ok && r.result === 'filled') {
       info.value = t('composeOpenedX')
       closeTimer = setTimeout(close, 1500)
-    } else if (r?.ok) {
-      info.value = t('composeCopiedX')
     } else {
-      error.value = t('composeFailed', { msg: r?.error ?? 'no answer' })
+      // Not filled: keep the text and copy it from the panel, which has the user's focus.
+      await copyText(result.value)
+      if (r?.ok) info.value = t('composeCopiedX')
+      else error.value = t('composeFailed', { msg: r?.error ?? 'no answer' })
     }
   } catch (e) {
     error.value = t('composeFailed', { msg: e instanceof Error ? e.message : String(e) })
@@ -126,7 +144,7 @@ async function postOnX() {
 </script>
 
 <template>
-  <div class="dialog-backdrop">
+  <div class="dialog-backdrop" @dragover.prevent @drop.prevent="onDrop">
     <div
       ref="root" class="dialog" data-testid="compose-dialog" role="dialog" aria-modal="true" tabindex="-1"
       :aria-label="t('composeTitle')" @paste="onPaste" @keydown.esc="close()"
@@ -139,7 +157,7 @@ async function postOnX() {
       <div class="dialog-body">
         <div
           class="drop" :class="{ 'drop-over': dragging }"
-          @dragover.prevent="dragging = true" @dragleave="dragging = false" @drop.prevent="onDrop"
+          @dragover.prevent="dragging = true" @dragleave="dragging = false"
         >
           <div v-for="(im, i) in images" :key="im.url" class="thumb" data-testid="thumb">
             <img :src="im.url" :alt="im.file.name">
@@ -153,7 +171,7 @@ async function postOnX() {
         <textarea v-model="notes" class="input textarea" data-testid="notes" rows="4" :placeholder="t('composeNotesPlaceholder')" />
 
         <div class="dialog-actions">
-          <button class="btn btn-primary" data-testid="polish" :disabled="busy" @click="polish">
+          <button class="btn btn-primary" data-testid="polish" :disabled="busy || posting" @click="polish">
             <span v-if="busy" class="spinner" data-testid="spinner" />
             {{ t('composePolish') }}
           </button>
@@ -166,8 +184,9 @@ async function postOnX() {
           <label class="field-label" for="compose-result">{{ t('composeResult') }}</label>
           <textarea id="compose-result" v-model="result" class="input textarea" data-testid="result" rows="7" />
           <div class="dialog-actions">
-            <button class="btn btn-secondary" data-testid="rewrite" :disabled="busy" @click="polish">{{ t('composeRewrite') }}</button>
-            <button class="btn btn-primary" data-testid="post" :disabled="posting" @click="postOnX">{{ t('composePostOnX') }}</button>
+            <button class="btn btn-secondary" data-testid="rewrite" :disabled="busy || posting" @click="polish">{{ t('composeRewrite') }}</button>
+            <button class="btn btn-secondary" data-testid="copy" @click="copyResult">{{ t('copy') }}</button>
+            <button class="btn btn-primary" data-testid="post" :disabled="busy || posting" @click="postOnX">{{ t('composePostOnX') }}</button>
           </div>
         </template>
       </div>

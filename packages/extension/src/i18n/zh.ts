@@ -32,6 +32,8 @@ export const zh: Record<keyof typeof en, string> = {
   composePostOnX: '去 X 发',
   composeImageType: '只支持 PNG、JPEG 或 WebP 图片',
   composeOpenedX: '已在 X 打开并填好，检查后自己点发帖',
+  composeImageTooBig: '图片需小于 5 MB',
+  composeTooMany: '最多 4 张图',
   composeCopiedX: '已打开 X，帖子已复制，请粘贴',
   copyFailed: '复制失败，请从侧边栏复制正文',
   pasteFromPanel: '正文已在剪贴板（侧边栏已复制），请粘贴',

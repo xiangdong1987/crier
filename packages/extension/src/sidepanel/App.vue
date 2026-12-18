@@ -101,6 +101,6 @@ onUnmounted(() => {
       </template>
     </main>
 
-    <ComposeDialog v-if="composing" @close="composing = false" />
+    <ComposeDialog v-if="composing" :state="state" :last-error="lastError" @close="composing = false" />
   </div>
 </template>
