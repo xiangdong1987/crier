@@ -10,6 +10,7 @@ function setup(over: Partial<PanelComposeDeps> = {}) {
     supports: vi.fn(() => true),
     draftPost: vi.fn(async () => ({ ok: true as const })),
     openTab: vi.fn(async () => 5 as number | undefined),
+    waitLoaded: vi.fn(async () => true),
     load: vi.fn(async () => true as true | 'copied' | false),
     setTimer: vi.fn((fn: () => void, ms: number) => {
       const t = { fn, ms, live: true }
@@ -92,38 +93,52 @@ describe('panel compose: draft', () => {
 })
 
 describe('panel compose: open', () => {
-  it('fills X', async () => {
-    const { d, pc } = setup()
-    expect(await pc.open({ text: 'hi', images: [IMG] })).toEqual({ ok: true, filled: true })
+  const REQ = { text: 'hi', images: [] }
+
+  it('fills X, after waiting for the tab to load', async () => {
+    const order: string[] = []
+    const { d, pc } = setup({
+      waitLoaded: vi.fn(async () => { order.push('wait'); return true }),
+      load: vi.fn(async () => { order.push('load'); return true as const }),
+    })
+    expect(await pc.open({ text: 'hi', images: [IMG] })).toEqual({ ok: true, result: 'filled' })
+    expect(order).toEqual(['wait', 'load'])
+    expect(d.waitLoaded).toHaveBeenCalledWith(5, 30_000)
     expect(d.openTab).toHaveBeenCalledWith('https://x.com/compose/post')
     expect(d.load).toHaveBeenCalledWith(5, { text: 'hi', images: [IMG] })
+  })
+
+  it('still tries to load when the wait times out', async () => {
+    const { d, pc } = setup({ waitLoaded: vi.fn(async () => false) })
+    expect(await pc.open(REQ)).toEqual({ ok: true, result: 'filled' })
+    expect(d.load).toHaveBeenCalledTimes(1)
   })
 
   it('retries until the page answers', async () => {
     let n = 0
     const load = vi.fn(async () => { if (++n < 3) throw new Error('no receiver'); return true as const })
     const { pc } = setup({ load, setTimer: instant() })
-    expect(await pc.open({ text: 'hi', images: [] })).toEqual({ ok: true, filled: true })
+    expect(await pc.open(REQ)).toEqual({ ok: true, result: 'filled' })
     expect(load).toHaveBeenCalledTimes(3)
   })
 
-  it('gives up after about 10 s', async () => {
+  it('retries for 30 s, then reports the open tab', async () => {
     const load = vi.fn(async () => { throw new Error('no receiver') })
     const setTimer = instant()
     const { pc } = setup({ load, setTimer })
-    expect(await pc.open({ text: 'hi', images: [] })).toEqual({ ok: false, error: 'could not open X' })
+    expect(await pc.open(REQ)).toEqual({ ok: true, result: 'opened' })
     expect(setTimer.mock.calls.every((c) => c[1] === 500)).toBe(true)
-    expect(setTimer.mock.calls.length).toBe(20)
+    expect(setTimer.mock.calls.length).toBe(60)
   })
 
-  it('falls back to copy', async () => {
-    const { pc } = setup({ load: vi.fn(async () => 'copied' as const) })
-    expect(await pc.open({ text: 'hi', images: [] })).toEqual({ ok: true, filled: false })
+  it('maps copied, and a refused fill, to their outcomes', async () => {
+    expect(await setup({ load: vi.fn(async () => 'copied' as const) }).pc.open(REQ)).toEqual({ ok: true, result: 'copied' })
+    expect(await setup({ load: vi.fn(async () => false as const) }).pc.open(REQ)).toEqual({ ok: true, result: 'opened' })
   })
 
-  it('a refused fill and a tab that did not open are errors', async () => {
-    expect(await setup({ load: vi.fn(async () => false as const) }).pc.open({ text: 'hi', images: [] })).toEqual({ ok: false, error: 'could not open X' })
-    expect(await setup({ openTab: vi.fn(async () => undefined) }).pc.open({ text: 'hi', images: [] })).toEqual({ ok: false, error: 'could not open X' })
-    expect(await setup({ openTab: vi.fn(async () => { throw new Error('x') }) }).pc.open({ text: 'hi', images: [] })).toEqual({ ok: false, error: 'could not open X' })
+  it('a tab that did not open is an error', async () => {
+    const err = { ok: false, error: 'could not open X' }
+    expect(await setup({ openTab: vi.fn(async () => undefined) }).pc.open(REQ)).toEqual(err)
+    expect(await setup({ openTab: vi.fn(async () => { throw new Error('x') }) }).pc.open(REQ)).toEqual(err)
   })
 })

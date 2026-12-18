@@ -10,6 +10,8 @@ export interface PanelComposeDeps {
   draftPost(req: { id: string; notes: string; images: string[] }): Promise<{ ok: true } | { ok: false; error: string }>
   /** Open a URL in a new tab; the tab id, if the browser gives one. */
   openTab(url: string): Promise<number | undefined>
+  /** Resolve true once the tab finished loading, false after timeoutMs (also true if it already had). */
+  waitLoaded(tabId: number, timeoutMs: number): Promise<boolean>
   /** Ask that tab's content script to fill X's composer. Rejects until the script is injected. */
   load(tabId: number, req: { text: string; images: ComposeImage[] }): Promise<true | 'copied' | false>
   /** Run fn after ms; returns a cancel function. */
@@ -18,13 +20,17 @@ export interface PanelComposeDeps {
 }
 
 export type PanelDraftResult = { ok: true; body: string } | { ok: false; error: 'empty' | 'update' | string }
-export type PanelOpenResult = { ok: true; filled: boolean } | { ok: false; error: string }
+/** filled: X is filled in. copied: the content script copied the text. opened: tab open, nothing filled or copied. */
+export type PanelOpenResult =
+  | { ok: true; result: 'filled' | 'copied' | 'opened' }
+  | { ok: false; error: string }
 
 /** Same expiry as the right-click composer: longer than the daemon's 90 s generation timeout. */
 const PENDING_MS = 100_000
 const RETRY_MS = 500
-/** 10 s of retries while a fresh X tab has no content script yet. */
-const RETRY_TRIES = 20
+/** 30 s budget, for the page load and then for retries while the fresh X tab has no content script yet. */
+const BUDGET_MS = 30_000
+const RETRY_TRIES = BUDGET_MS / RETRY_MS
 const COMPOSE_URL = 'https://x.com/compose/post'
 
 /** The side panel's X composer: draft a post with the local AI, then open X with it filled in. */
@@ -68,17 +74,19 @@ export function createPanelCompose(d: PanelComposeDeps) {
       return fail
     }
     if (tabId === undefined) return fail
+    // A slow X tab is not a failure: wait for it, then retry until the content script answers.
+    await d.waitLoaded(tabId, BUDGET_MS).catch(() => false)
     for (let i = 0; i < RETRY_TRIES; i++) {
       try {
         const r = await d.load(tabId, req)
-        if (r === true) return { ok: true, filled: true }
-        if (r === 'copied') return { ok: true, filled: false }
-        return fail
+        if (r === true) return { ok: true, result: 'filled' }
+        if (r === 'copied') return { ok: true, result: 'copied' }
+        return { ok: true, result: 'opened' }
       } catch {
         await sleep(RETRY_MS)
       }
     }
-    return fail
+    return { ok: true, result: 'opened' }
   }
 
   return { draft, onDone, open }

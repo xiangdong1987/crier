@@ -30,7 +30,7 @@ function setup(source: Partial<TaskSource> = {}, tasks: StoredTask[] = [opened('
   }
   const compose = {
     draft: vi.fn(async (_r: { notes: string; images: string[] }) => ({ ok: true as const, body: 'drafted' })),
-    open: vi.fn(async (_r: { text: string; images: { name: string; type: string; data: string }[] }) => ({ ok: true as const, filled: true as const })),
+    open: vi.fn(async (_r: { text: string; images: { name: string; type: string; data: string }[] }) => ({ ok: true as const, result: 'filled' as const })),
   }
   let now = 1000
   const handle = createMessageHandler({
@@ -331,7 +331,7 @@ describe('compose:draft / compose:open', () => {
     const s = setup()
     expect(await s.handle({ type: 'compose:draft', notes: 'n', images: ['A'] })).toEqual({ ok: true, body: 'drafted' })
     expect(s.compose.draft).toHaveBeenCalledWith({ notes: 'n', images: ['A'] })
-    expect(await s.handle({ type: 'compose:open', text: 't', images: [] })).toEqual({ ok: true, filled: true })
+    expect(await s.handle({ type: 'compose:open', text: 't', images: [] })).toEqual({ ok: true, result: 'filled' })
     expect(s.compose.open).toHaveBeenCalledWith({ text: 't', images: [] })
   })
 

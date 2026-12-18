@@ -106,6 +106,22 @@ export default defineBackground(() => {
     supports: (f) => conn.supports(f),
     draftPost: (req) => conn.draftPost(req),
     openTab: async (url) => (await browser.tabs.create({ url })).id,
+    waitLoaded: (tabId, timeoutMs) => new Promise<boolean>((resolve) => {
+      let done = false
+      const finish = (v: boolean) => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        browser.tabs.onUpdated.removeListener(onUpdated)
+        resolve(v)
+      }
+      const onUpdated = (id: number, change: { status?: string }) => {
+        if (id === tabId && change.status === 'complete') finish(true)
+      }
+      const timer = setTimeout(() => finish(false), timeoutMs)
+      browser.tabs.onUpdated.addListener(onUpdated)
+      browser.tabs.get(tabId).then((tab) => { if (tab.status === 'complete') finish(true) }, () => finish(false))
+    }),
     load: (tabId, req) => browser.tabs.sendMessage(tabId, { type: 'crier:composeLoad', ...req }) as Promise<true | 'copied' | false>,
     setTimer: (fn, ms) => {
       const h = setTimeout(fn, ms)
