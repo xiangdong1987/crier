@@ -22,11 +22,11 @@ describe('reply menu', () => {
     const { d, menu } = setup()
     await menu.onClick(7)
     expect(d.draftReply).toHaveBeenCalledWith({ id: 'r1', ...TARGET })
-    expect(d.toast).toHaveBeenCalledWith(7, expect.stringMatching(/drafting|生成/i), true)
+    expect(d.toast).toHaveBeenCalledWith(7, expect.stringMatching(/drafting|生成/i), 'busy')
     await menu.onDone({ type: 'draft_done', id: 'r1', ok: true, taskId: 't9' })
     expect(d.openTask).toHaveBeenCalledWith('t9')
     // The spinner in the right-clicked tab is replaced, not left running.
-    expect(d.toast).toHaveBeenLastCalledWith(7, expect.stringMatching(/new tab|新标签/i))
+    expect(d.toast).toHaveBeenLastCalledWith(7, expect.stringMatching(/new tab|新标签/i), 'ok')
   })
 
   it('does not ask the daemon when no post was right-clicked', async () => {
@@ -69,7 +69,7 @@ describe('reply menu', () => {
     expect(d.fillHere).toHaveBeenCalledWith(7, TARGET.sourceUrl, 'Nice one')
     expect(d.adoptTab).toHaveBeenCalledWith(7, 't9', TARGET.sourceUrl, ['https://x.com/bob/status/1'])
     expect(d.openTask).not.toHaveBeenCalled()
-    expect(d.toast).toHaveBeenLastCalledWith(7, expect.stringMatching(/send|发送/i))
+    expect(d.toast).toHaveBeenLastCalledWith(7, expect.stringMatching(/send|发送/i), 'ok')
   })
 
   it('opens a new tab when the page cannot take the reply', async () => {
