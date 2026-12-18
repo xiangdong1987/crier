@@ -2,7 +2,7 @@ import { browser } from 'wxt/browser'
 import { runOnPage, type RunnerDeps } from '../content/runner'
 import { showToast } from '../content/toast'
 import { fillReplyHere, trackContextTarget } from '../content/replyTarget'
-import { attachFiles, boxStillHasNotes, readComposer, fillComposer, trackComposeTarget, waitForComposer } from '../content/composer'
+import { boxStillHasNotes, readComposer, fillComposer, trackComposeTarget, waitForComposer } from '../content/composer'
 import { encodeForAi } from '../core/imageEncode'
 import { xAdapter } from '../platforms/x/adapter'
 
@@ -12,6 +12,20 @@ async function encodeImage(url: string): Promise<string | null> {
   } catch {
     return null
   }
+}
+
+/** Hands the images to x-attach.content.ts (page world), the only place X accepts them; true once its tiles showed. */
+function attachInPage(images: unknown[]): Promise<boolean> {
+  return new Promise((resolve) => {
+    const id = crypto.randomUUID()
+    const done = (ok: boolean) => { clearTimeout(timer); window.removeEventListener('message', onReply); resolve(ok) }
+    const onReply = (e: MessageEvent) => {
+      if (e.source === window && e.data?.type === 'crier:attached' && e.data.id === id) done(e.data.ok === true)
+    }
+    const timer = setTimeout(() => done(false), 10_000)
+    window.addEventListener('message', onReply)
+    window.postMessage({ type: 'crier:attach', id, images }, location.origin)
+  })
 }
 
 export default defineContentScript({
@@ -78,8 +92,7 @@ export default defineContentScript({
             const c = await waitForComposer(document, 15_000)
             // The compose page is freshly opened: anything already in the box is the owner's own typing.
             if (!c || !boxStillHasNotes(c.box, '') || !fillComposer(c.box, text)) return sendResponse(await copy())
-            const files = images.map((i) => new File([Uint8Array.from(atob(i.data), (ch) => ch.charCodeAt(0))], i.name, { type: i.type }))
-            if (files.length && !attachFiles(c.root, files)) return sendResponse(await copy())
+            if (images.length && !(await attachInPage(images))) return sendResponse(await copy())
             sendResponse(true)
           } catch {
             sendResponse(await copy())

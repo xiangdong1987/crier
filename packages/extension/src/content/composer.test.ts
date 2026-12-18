@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { afterEach, beforeEach } from 'vitest'
-import { attachFiles, boxStillHasNotes, fillComposer, findComposer, fitImage, readComposer, waitForComposer } from './composer'
+import { boxStillHasNotes, fillComposer, findComposer, fitImage, readComposer, waitForComposer } from './composer'
 
 const loc = (pathname: string) => ({ pathname }) as Location
 
@@ -140,30 +140,6 @@ describe('boxStillHasNotes', () => {
     expect(boxStillHasNotes(box, 'my notes')).toBe(true)
     box.value = 'my notes, and I kept typing'
     expect(boxStillHasNotes(box, 'my notes')).toBe(false)
-  })
-})
-
-describe('attachFiles', () => {
-  it('sets the files and fires change', () => {
-    document.body.innerHTML = composerHtml()
-    const root = document.querySelector('.root')!
-    const input = root.querySelector('input')!
-    const onChange = vi.fn()
-    input.addEventListener('change', onChange)
-    const marker = { marker: true } as unknown as FileList
-    const files = [new File(['a'], 'a.png', { type: 'image/png' })]
-    const makeList = vi.fn(() => marker)
-    expect(attachFiles(root, files, makeList)).toBe(true)
-    expect(makeList).toHaveBeenCalledWith(files)
-    expect(input.files).toBe(marker)
-    expect(onChange).toHaveBeenCalledTimes(1)
-  })
-
-  it('returns false without an input or files', () => {
-    document.body.innerHTML = '<div class="r"></div>' + composerHtml()
-    const file = new File(['a'], 'a.png', { type: 'image/png' })
-    expect(attachFiles(document.querySelector('.r')!, [file])).toBe(false)
-    expect(attachFiles(document.querySelector('.root')!, [])).toBe(false)
   })
 })
 

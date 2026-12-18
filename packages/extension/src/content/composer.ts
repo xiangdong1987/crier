@@ -94,27 +94,6 @@ export function trackComposeTarget(doc: Document): () => Composer | null {
   return () => (found?.box.isConnected ? found : null)
 }
 
-/** Puts files into the composer's media input the way picking them would, so X shows the attachment previews. */
-export function attachFiles(
-  root: Element,
-  files: File[],
-  makeList: (files: File[]) => FileList = (fs) => {
-    const dt = new DataTransfer()
-    for (const f of fs) dt.items.add(f)
-    return dt.files
-  },
-): boolean {
-  const input = root.querySelector<HTMLInputElement>('input[type="file"]')
-  if (!input || files.length === 0) return false
-  try {
-    input.files = makeList(files)
-  } catch {
-    return false
-  }
-  input.dispatchEvent(new Event('change', { bubbles: true }))
-  return true
-}
-
 const DIALOG_GRACE_MS = 3000
 
 /**
