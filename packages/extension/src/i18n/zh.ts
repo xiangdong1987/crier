@@ -20,6 +20,7 @@ export const zh: Record<keyof typeof en, string> = {
   composeDrafting: '正在用本机 AI 写帖子…',
   composeFailed: '写帖子失败：{msg}',
   composeUpdate: '请先更新 Crier：运行 npx -y crier-mcp setup',
+  composeOpened: '已在新的 X 标签页打开你的帖子',
   composeSkipped: '（{n} 张图太大，没有给 AI 看）',
   copyFailed: '复制失败，请从侧边栏复制正文',
   pasteFromPanel: '正文已在剪贴板（侧边栏已复制），请粘贴',

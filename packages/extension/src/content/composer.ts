@@ -55,14 +55,25 @@ export async function fitImage(
   return null
 }
 
+/** True while the box still holds exactly the notes that were read (trimmed), so a finished post may replace them. */
+export function boxStillHasNotes(box: HTMLElement, notes: string): boolean {
+  const now = box instanceof HTMLTextAreaElement ? box.value : box.innerText ?? box.textContent ?? ''
+  return now.trim() === notes.trim()
+}
+
 /** Puts text into the box the way typing would, so X's editor notices. False when the box is gone or refused the text. */
 export function fillComposer(box: HTMLElement, text: string): boolean {
   if (!box.isConnected) return false
   box.focus()
   if (box instanceof HTMLTextAreaElement) {
-    // React tracks the value through the prototype setter; assigning .value directly would be ignored.
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, text)
-    box.dispatchEvent(new Event('input', { bubbles: true }))
+    // execCommand keeps the browser's undo history; it is missing (jsdom) or may refuse, so check the result.
+    box.select()
+    try { box.ownerDocument.execCommand?.('insertText', false, text) } catch { /* fall through to the setter */ }
+    if (box.value !== text) {
+      // React tracks the value through the prototype setter; assigning .value directly would be ignored.
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, text)
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+    }
     return true
   }
   const sel = box.ownerDocument.getSelection()
@@ -70,7 +81,7 @@ export function fillComposer(box: HTMLElement, text: string): boolean {
   range.selectNodeContents(box)
   sel?.removeAllRanges()
   sel?.addRange(range)
-  box.ownerDocument.execCommand('insertText', false, text)
+  box.ownerDocument.execCommand?.('insertText', false, text)
   return (box.innerText ?? box.textContent ?? '').startsWith(text.slice(0, 20))
 }
 

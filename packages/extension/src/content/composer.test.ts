@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fillComposer, findComposer, fitImage, readComposer } from './composer'
+import { boxStillHasNotes, fillComposer, findComposer, fitImage, readComposer } from './composer'
 
 const loc = (pathname: string) => ({ pathname }) as Location
 
@@ -108,8 +108,36 @@ describe('fillComposer', () => {
     expect(onInput).toHaveBeenCalledTimes(1)
   })
 
+  it('uses execCommand when it works, without the setter fallback', () => {
+    document.body.innerHTML = composerHtml()
+    const box = document.querySelector('textarea')!
+    const exec = vi.fn((_c: string, _u: boolean, text: string) => { box.value = text; return true })
+    ;(document as unknown as { execCommand: unknown }).execCommand = exec
+    try {
+      const onInput = vi.fn()
+      box.addEventListener('input', onInput)
+      expect(fillComposer(box, 'via exec')).toBe(true)
+      expect(exec).toHaveBeenCalledWith('insertText', false, 'via exec')
+      expect(box.value).toBe('via exec')
+      expect(onInput).not.toHaveBeenCalled()
+    } finally {
+      delete (document as unknown as { execCommand?: unknown }).execCommand
+    }
+  })
+
   it('returns false for a detached box', () => {
     const box = document.createElement('textarea')
     expect(fillComposer(box, 'x')).toBe(false)
+  })
+})
+
+describe('boxStillHasNotes', () => {
+  it('compares the trimmed current text with the notes that were read', () => {
+    document.body.innerHTML = composerHtml()
+    const box = document.querySelector('textarea')!
+    box.value = '  my notes \n'
+    expect(boxStillHasNotes(box, 'my notes')).toBe(true)
+    box.value = 'my notes, and I kept typing'
+    expect(boxStillHasNotes(box, 'my notes')).toBe(false)
   })
 })

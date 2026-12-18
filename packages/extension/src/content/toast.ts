@@ -2,8 +2,8 @@ let host: HTMLElement | null = null
 /** Whether the toast on screen is a busy one: the next toast then settles in place instead of popping in again. */
 let wasBusy = false
 
-/** How long a busy toast stays if nothing replaces it (the daemon gives up generating after 60 s). */
-export const BUSY_MS = 90_000
+/** How long a busy toast stays if nothing replaces it (the daemon gives up generating a post after 90 s; a little longer so the real outcome always replaces it). */
+export const BUSY_MS = 100_000
 
 /** busy: the AI is drafting (glowing ring, ripples, shimmer). ok: it worked (green check). */
 export type ToastKind = 'busy' | 'ok'

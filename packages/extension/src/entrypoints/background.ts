@@ -140,9 +140,11 @@ export default defineBackground(() => {
   })
   const composeMenu = createComposeMenu({
     read: (tabId) => browser.tabs.sendMessage(tabId, { type: 'crier:composeRead' }) as Promise<{ notes: string; images: string[]; skipped: number } | null>,
+    connected: () => conn.state() === 'connected',
     supports: (f) => conn.supports(f),
     draftPost: (req) => conn.draftPost(req),
-    fill: (tabId, text) => browser.tabs.sendMessage(tabId, { type: 'crier:composeFill', text }) as Promise<true | 'copied' | false>,
+    fill: (tabId, text, notes) => browser.tabs.sendMessage(tabId, { type: 'crier:composeFill', text, notes }) as Promise<true | 'copied' | false>,
+    openTab: async (url) => { await browser.tabs.create({ url }) },
     toast,
     newId: () => crypto.randomUUID(),
     setTimer: (fn, ms) => {

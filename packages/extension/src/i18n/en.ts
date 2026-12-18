@@ -19,6 +19,7 @@ export const en = {
   composeDrafting: 'Writing your post with your local AI…',
   composeFailed: 'Could not write the post: {msg}',
   composeUpdate: 'Update Crier first: run npx -y crier-mcp setup',
+  composeOpened: 'Opened your post in a new X tab',
   composeSkipped: ' ({n} image(s) too large, left out)',
   copyFailed: 'Copy failed, please copy the text from the side panel.',
   pasteFromPanel: 'Draft is on your clipboard from the side panel — paste it.',
