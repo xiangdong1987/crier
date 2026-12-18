@@ -1,15 +1,17 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import http from 'node:http'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
-import { AUTO_PAIR_PATH, EXTENSION_IDS, ExtToDaemonSchema, PROTOCOL_VERSION, TASK_STATUSES, validateTaskInput, type DaemonToExt, type ExtToDaemon, type TaskStatus } from '@crier/protocol'
+import { AUTO_PAIR_PATH, EXTENSION_IDS, ExtToDaemonSchema, FEATURE_DRAFT_POST, MAX_POST_IMAGES, PROTOCOL_VERSION, TASK_STATUSES, validateTaskInput, type DaemonToExt, type ExtToDaemon, type TaskStatus } from '@crier/protocol'
 import { z } from 'zod'
 import { writeJsonAtomic } from './paths.ts'
 import { Pairing, EXTENSION_ID_RE } from './pairing.ts'
 import { TaskStore } from './store.ts'
 import { CHUNK_BYTES, dropImages, pruneImages, readImage, stageImages } from './images.ts'
+import { buildPostPrompt, parseStreamResult, postCommand, postStdin, type PostImage } from './post.ts'
 import { buildPrompt, cleanReply, replyCommand, runGenerator } from './reply.ts'
 
 export interface DaemonHandle {
@@ -31,6 +33,8 @@ const SNAPSHOT_RECENT_MS = 24 * 3_600_000
 const MAX_PUSH = 20
 const MAX_DRAFTING = 2
 const REPLY_TIMEOUT_MS = 60_000
+const POST_TIMEOUT_MS = 90_000
+const POST_IMAGE_TTL_MS = 30_000
 
 const AgentRequest = z.object({
   id: z.union([z.string(), z.number()]),
@@ -64,6 +68,8 @@ export async function startDaemon(opts: {
   home: string; basePort?: number; now?: () => Date; heartbeatMs?: number; authTimeoutMs?: number
   /** Turns a prompt into reply text; defaults to the local AI command (see reply.ts). */
   generate?: (prompt: string) => Promise<string>
+  /** Turns notes and screenshots into post text; defaults to the local AI command (see post.ts). */
+  generatePost?: (input: { prompt: string; images: PostImage[] }) => Promise<string>
 }): Promise<DaemonHandle> {
   const { home } = opts
   const basePort = opts.basePort ?? 47621
@@ -71,6 +77,14 @@ export async function startDaemon(opts: {
   const heartbeatMs = opts.heartbeatMs ?? 20_000
   const authTimeoutMs = opts.authTimeoutMs ?? AUTH_TIMEOUT_MS
   const generate = opts.generate ?? ((prompt: string) => runGenerator(replyCommand(process.env), prompt, { cwd: home, timeoutMs: REPLY_TIMEOUT_MS }))
+  const generatePost = opts.generatePost ?? (async ({ prompt, images }: { prompt: string; images: PostImage[] }) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crier-post-'))
+    try {
+      return parseStreamResult(await runGenerator(postCommand(process.env), postStdin(prompt, images), { cwd: dir, timeoutMs: POST_TIMEOUT_MS }))
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
   fs.mkdirSync(home, { recursive: true, mode: 0o700 })
 
   const store = await TaskStore.open(path.join(home, 'tasks.json'), now)
@@ -154,8 +168,52 @@ export async function startDaemon(opts: {
     }
   }
 
-  /** Source URLs being drafted right now. */
+  /** What is being drafted right now: a reply's source URL, or `post:<id>` for a composed post. */
   const drafting = new Set<string>()
+  /** Screenshots that arrived ahead of their draft_post, by id; dropped 30 s after the first one. */
+  const postImages = new Map<string, { images: PostImage[]; timer: NodeJS.Timeout }>()
+
+  function storePostImage(m: Extract<ExtToDaemon, { type: 'draft_post_image' }>): string | null {
+    let entry = postImages.get(m.id)
+    if (!entry) {
+      if (postImages.size >= MAX_POST_IMAGES) return 'too many images waiting'
+      const timer = setTimeout(() => postImages.delete(m.id), POST_IMAGE_TTL_MS)
+      timer.unref()
+      entry = { images: [], timer }
+      postImages.set(m.id, entry)
+    }
+    entry.images[m.index] = { mediaType: m.mediaType, data: m.data }
+    return null
+  }
+
+  function takePostImages(id: string): PostImage[] {
+    const entry = postImages.get(id)
+    if (!entry) return []
+    clearTimeout(entry.timer)
+    postImages.delete(id)
+    return entry.images
+  }
+
+  /** Draft a post in the background; the result goes to whichever extension is connected by then. No task is stored. */
+  async function draftPost(m: Extract<ExtToDaemon, { type: 'draft_post' }>, images: PostImage[]) {
+    const done = (r: { ok: boolean; body?: string; error?: string }) => {
+      if (ext) send(ext, { type: 'draft_done', id: m.id, ...r })
+      else if (!r.ok) process.stderr.write(`crier: post draft failed: ${r.error}\n`)
+    }
+    try {
+      // Sparse or short arrays mean an image never arrived.
+      if (images.length !== m.imageCount || Array.from(images).some((i) => !i)) {
+        done({ ok: false, error: 'some images did not arrive; try again' })
+        return
+      }
+      const body = cleanReply(await generatePost({ prompt: buildPostPrompt(readVoice(), m.notes, m.imageCount), images }))
+      done(body ? { ok: true, body } : { ok: false, error: 'the AI returned an empty reply' })
+    } catch (e) {
+      done({ ok: false, error: (e as Error).message })
+    } finally {
+      drafting.delete(`post:${m.id}`)
+    }
+  }
 
   function readVoice(): string | null {
     try { return fs.readFileSync(path.join(home, 'voice.md'), 'utf8') } catch { return null }
@@ -198,6 +256,22 @@ export async function startDaemon(opts: {
         drafting.add(m.sourceUrl)
         send(ws, { type: 'draft_accepted', id: m.id })
         void draftReply(m)
+        return
+      }
+      case 'draft_post_image': {
+        const refuse = storePostImage(m)
+        if (refuse) send(ws, { type: 'error', code: 'bad_request', message: refuse })
+        return
+      }
+      case 'draft_post': {
+        const key = `post:${m.id}`
+        const refuse = m.notes.trim() === '' && m.imageCount === 0 ? 'nothing to write from'
+          : drafting.has(key) ? 'already drafting this post'
+          : drafting.size >= MAX_DRAFTING ? 'too many drafts running; try again shortly' : null
+        if (refuse) { send(ws, { type: 'error', code: 'bad_request', message: refuse }); return }
+        drafting.add(key)
+        send(ws, { type: 'draft_accepted', id: m.id })
+        void draftPost(m, takePostImages(m.id))
         return
       }
       default:
@@ -285,7 +359,7 @@ export async function startDaemon(opts: {
           clearTimeout(authTimer)
           if (ext && ext !== ws) ext.close(4000, 'replaced')
           ext = ws
-          send(ws, { type: 'welcome', protocolVersion: PROTOCOL_VERSION })
+          send(ws, { type: 'welcome', protocolVersion: PROTOCOL_VERSION, features: [FEATURE_DRAFT_POST] })
           send(ws, snapshot())
           heartbeat = setInterval(() => send(ws, { type: 'ping' }), heartbeatMs)
           return
@@ -448,6 +522,8 @@ export async function startDaemon(opts: {
     close() {
       closing ??= (async () => {
         clearInterval(sweeper)
+        for (const { timer } of postImages.values()) clearTimeout(timer)
+        postImages.clear()
         unsubscribe()
         for (const ws of sockets) ws.close(1001, 'shutting down')
         await new Promise<void>((r) => setTimeout(r, 20))

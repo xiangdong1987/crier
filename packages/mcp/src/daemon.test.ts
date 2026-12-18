@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
 import { PROTOCOL_VERSION } from '@crier/protocol'
 import { startDaemon, type DaemonHandle } from './daemon.ts'
+import type { PostImage } from './post.ts'
 
 const EXT = 'a'.repeat(32)
 const ORIGIN = `chrome-extension://${EXT}`
@@ -29,10 +30,11 @@ afterEach(async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-async function start(extra: { basePort?: number; heartbeatMs?: number; authTimeoutMs?: number; generate?: (p: string) => Promise<string> } = {}) {
+async function start(extra: { basePort?: number; heartbeatMs?: number; authTimeoutMs?: number; generate?: (p: string) => Promise<string>
+  generatePost?: (i: { prompt: string; images: PostImage[] }) => Promise<string> } = {}) {
   daemon = await startDaemon({
     home, basePort: extra.basePort ?? basePort(), now: () => new Date(clock),
-    heartbeatMs: extra.heartbeatMs ?? 60_000, authTimeoutMs: extra.authTimeoutMs, generate: extra.generate,
+    heartbeatMs: extra.heartbeatMs ?? 60_000, authTimeoutMs: extra.authTimeoutMs, generate: extra.generate, generatePost: extra.generatePost,
   })
   return daemon
 }
@@ -96,7 +98,7 @@ async function pairExt(): Promise<string> {
 async function helloExt(key: string) {
   const e = await ext()
   e.send({ type: 'hello', key })
-  expect(await e.next()).toEqual({ type: 'welcome', protocolVersion: PROTOCOL_VERSION })
+  expect(await e.next()).toEqual({ type: 'welcome', protocolVersion: PROTOCOL_VERSION, features: ['draft_post'] })
   const snap = await e.next()
   expect(snap.type).toBe('snapshot')
   return { e, snap }
@@ -590,6 +592,96 @@ describe('right-click replies', () => {
     g.pending[0].resolve('Nice one')
     const a = await agent()
     await vi.waitFor(async () => expect((await call(a, 'list', {})).result).toHaveLength(1))
+  })
+})
+
+describe('posts composed in X', () => {
+  const IMG = (id: string, index: number) => ({ type: 'draft_post_image', id, index, mediaType: 'image/jpeg', data: `img${index}` })
+  const POST = { type: 'draft_post', channel: 'x', notes: 'launched v1 today', imageCount: 0 }
+
+  async function ready(generatePost: (i: { prompt: string; images: PostImage[] }) => Promise<string>, generate?: (p: string) => Promise<string>) {
+    await start({ generatePost, generate })
+    const key = await pairExt()
+    const { e } = await helloExt(key)
+    return e
+  }
+
+  it('welcome lists draft_post', async () => {
+    await start()
+    const key = await pairExt()
+    const e = await ext()
+    e.send({ type: 'hello', key })
+    expect(await e.next('welcome')).toMatchObject({ features: ['draft_post'] })
+  })
+
+  it('draft_post with images drafts and answers draft_done', async () => {
+    const generatePost = vi.fn(async (_i: { prompt: string; images: PostImage[] }) => '\u201cShipped v1\u201d')
+    const e = await ready(generatePost)
+    e.send(IMG('p1', 1)); e.send(IMG('p1', 0))
+    e.send({ ...POST, id: 'p1', imageCount: 2 })
+    expect(await e.next('draft_accepted')).toEqual({ type: 'draft_accepted', id: 'p1' })
+    expect(await e.next('draft_done')).toEqual({ type: 'draft_done', id: 'p1', ok: true, body: 'Shipped v1' })
+    expect(generatePost).toHaveBeenCalledTimes(1)
+    const input = generatePost.mock.calls[0][0]
+    expect(input.images.map((i) => i.data)).toEqual(['img0', 'img1'])
+    expect(input.prompt).toContain('launched v1 today')
+    const a = await agent()
+    expect((await call(a, 'list', {})).result).toEqual([])
+  })
+
+  it('draft_post missing an image fails', async () => {
+    const generatePost = vi.fn(async () => 'x')
+    const e = await ready(generatePost)
+    e.send(IMG('p1', 0))
+    e.send({ ...POST, id: 'p1', imageCount: 2 })
+    await e.next('draft_accepted')
+    expect(await e.next('draft_done')).toEqual({ type: 'draft_done', id: 'p1', ok: false, error: 'some images did not arrive; try again' })
+    expect(generatePost).not.toHaveBeenCalled()
+  })
+
+  it('stray images expire after 30 s', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const generatePost = vi.fn(async () => 'x')
+      const e = await ready(generatePost)
+      e.send(IMG('p1', 0))
+      await new Promise((r) => setImmediate(r))
+      await vi.advanceTimersByTimeAsync(30_000)
+      e.send({ ...POST, id: 'p1', imageCount: 1 })
+      await e.next('draft_accepted')
+      expect(await e.next('draft_done')).toMatchObject({ ok: false, error: 'some images did not arrive; try again' })
+      expect(generatePost).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('empty draft_post is refused', async () => {
+    const generatePost = vi.fn(async () => 'x')
+    const e = await ready(generatePost)
+    e.send({ ...POST, id: 'p1', notes: '  \n', imageCount: 0 })
+    expect(await e.next('error')).toMatchObject({ code: 'bad_request', message: 'nothing to write from' })
+    expect(generatePost).not.toHaveBeenCalled()
+  })
+
+  it('posts and replies share the drafting limit', async () => {
+    const generatePost = vi.fn(() => new Promise<string>(() => {}))
+    const e = await ready(generatePost)
+    e.send({ ...POST, id: 'p1' })
+    await e.next('draft_accepted')
+    e.send({ ...POST, id: 'p2' })
+    await e.next('draft_accepted')
+    e.send({ type: 'draft_reply', id: 'r1', channel: 'x', sourceUrl: 'https://x.com/bob/status/42', author: 'bob', text: 'hi' })
+    expect(await e.next('error')).toMatchObject({ message: expect.stringContaining('too many') })
+    e.send({ ...POST, id: 'p3' })
+    expect(await e.next('error')).toMatchObject({ message: 'too many drafts running; try again shortly' })
+  })
+
+  it('generator failure is reported', async () => {
+    const e = await ready(async () => { throw new Error('boom') })
+    e.send({ ...POST, id: 'p1' })
+    await e.next('draft_accepted')
+    expect(await e.next('draft_done')).toEqual({ type: 'draft_done', id: 'p1', ok: false, error: 'boom' })
   })
 })
 
