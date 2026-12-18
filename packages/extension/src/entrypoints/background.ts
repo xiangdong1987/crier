@@ -5,6 +5,7 @@ import { createSerialRunner } from '../background/serial'
 import { createMessageHandler, type Msg } from '../background/messages'
 import { applySnapshot, type SnapshotStore, type Snapshot } from '../background/snapshot'
 import { createReplyMenu, type ReplyTarget } from '../background/replyMenu'
+import { createComposeMenu } from '../background/composeMenu'
 import { t } from '../i18n'
 import { createDaemonConnection, type ConnectionDeps } from '../connection/client'
 import { createDaemonSource } from '../core/source'
@@ -13,6 +14,8 @@ import type { StoredTask } from '@crier/protocol'
 /** Wakes the worker to retry the daemon if it was suspended while offline (timers die with the worker). */
 const RECONNECT_ALARM = 'crier-reconnect'
 const REPLY_MENU = 'crier-reply'
+const COMPOSE_MENU = 'crier-compose'
+const X_PAGES = ['https://x.com/*', 'https://twitter.com/*']
 
 // Everything runs inside main(): WXT imports this module at build time in Node.
 export default defineBackground(() => {
@@ -88,7 +91,11 @@ export default defineBackground(() => {
     await browser.contextMenus.removeAll()
     browser.contextMenus.create({
       id: REPLY_MENU, title: t('menuReply'), contexts: ['all'],
-      documentUrlPatterns: ['https://x.com/*', 'https://twitter.com/*'],
+      documentUrlPatterns: X_PAGES,
+    })
+    browser.contextMenus.create({
+      id: COMPOSE_MENU, title: t('menuCompose'), contexts: ['editable'],
+      documentUrlPatterns: X_PAGES,
     })
     await browser.alarms.create(RECONNECT_ALARM, { periodInMinutes: 0.5 })
   }
@@ -104,16 +111,18 @@ export default defineBackground(() => {
     extensionOrigin: browser.runtime.getURL('/' as never),
   })
 
+  const toast = async (tabId: number, text: string, kind?: 'busy' | 'ok') => {
+    const shown = await browser.tabs.sendMessage(tabId, { type: 'crier:toast', text, kind }).catch(() => false)
+    if (shown !== true) {
+      await browser.notifications.create({
+        type: 'basic', iconUrl: browser.runtime.getURL('/icon/128.png' as never), title: 'Crier', message: text,
+      }).catch(() => {})
+    }
+  }
+
   const replyMenu = createReplyMenu({
     getTarget: (tabId) => browser.tabs.sendMessage(tabId, { type: 'crier:target' }) as Promise<ReplyTarget | null>,
-    toast: async (tabId, text, kind) => {
-      const shown = await browser.tabs.sendMessage(tabId, { type: 'crier:toast', text, kind }).catch(() => false)
-      if (shown !== true) {
-        await browser.notifications.create({
-          type: 'basic', iconUrl: browser.runtime.getURL('/icon/128.png' as never), title: 'Crier', message: text,
-        }).catch(() => {})
-      }
-    },
+    toast,
     draftReply: (req) => conn.draftReply(req),
     openTask: (id) => handle.openTask(id),
     fillHere: async (tabId, sourceUrl, body) => {
@@ -129,9 +138,22 @@ export default defineBackground(() => {
     },
     newId: () => crypto.randomUUID(),
   })
-  conn.onDraftDone((m) => void replyMenu.onDone(m).catch(() => {}))
+  const composeMenu = createComposeMenu({
+    read: (tabId) => browser.tabs.sendMessage(tabId, { type: 'crier:composeRead' }) as Promise<{ notes: string; images: string[]; skipped: number } | null>,
+    supports: (f) => conn.supports(f),
+    draftPost: (req) => conn.draftPost(req),
+    fill: (tabId, text) => browser.tabs.sendMessage(tabId, { type: 'crier:composeFill', text }) as Promise<true | 'copied' | false>,
+    toast,
+    newId: () => crypto.randomUUID(),
+  })
+  conn.onDraftDone((m) => {
+    void replyMenu.onDone(m).catch(() => {})
+    void composeMenu.onDone(m).catch(() => {})
+  })
   browser.contextMenus.onClicked.addListener((info, tab) => {
-    if (info.menuItemId === REPLY_MENU && tab?.id !== undefined) void replyMenu.onClick(tab.id).catch(() => {})
+    if (tab?.id === undefined) return
+    if (info.menuItemId === REPLY_MENU) void replyMenu.onClick(tab.id).catch(() => {})
+    else if (info.menuItemId === COMPOSE_MENU) void composeMenu.onClick(tab.id).catch(() => {})
   })
 
   browser.runtime.onMessage.addListener((msg: Msg, sender, sendResponse) => {

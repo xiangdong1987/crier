@@ -46,6 +46,8 @@ export function createReplyMenu(d: ReplyMenuDeps) {
 
   async function onDone(m: DraftDone): Promise<void> {
     const from = asked.get(m.id)
+    // Not ours: a compose draft (no task), or someone else's. A task from before a worker restart is still opened.
+    if (!from && !m.taskId) return
     asked.delete(m.id)
     const baseline = m.ok && m.taskId && from && m.body ? await d.fillHere(from.tabId, from.sourceUrl, m.body).catch(() => null) : null
     if (baseline && m.taskId && from) {
