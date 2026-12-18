@@ -66,3 +66,14 @@ Prompt: the owner's voice from `~/.crier/voice.md`; the notes inside a `<notes>`
 - X's current compose DOM: how to find the box and its attachment previews in the new layout; check live on x.com before writing selectors.
 - Toast copy in en and zh.
 - Whether the image messages reuse code from the existing daemon → extension `image_chunk` path.
+
+## Addendum: the side-panel composer (owner's request, 2026-12-18)
+
+The owner wants the main entry in the side panel, not the right-click: click an **X icon** in the side panel's top bar, a **"Write an X post" dialog** opens, paste screenshots and a direction, press **AI polish**, review and edit the result in the dialog (or **Rewrite**), then **Post on X** opens X's compose page with the text and the screenshots already in, and the owner presses Post. The right-click entry stays.
+
+Decisions:
+- **Same drafting path.** The dialog sends the notes and the AI copies of the images (the same JPEG re-encoding, ≤ `POST_IMAGE_MAX_B64`) through the background's existing `draftPost`; the result comes back on `draft_done`. No daemon or protocol change.
+- **Originals for posting.** The images attached on X are the owner's original files (png/jpg/webp, as pasted), not the shrunken AI copies, so the post is not degraded. GIF and video are refused in the dialog.
+- **Filling X.** "Post on X" opens `https://x.com/compose/post` in a new tab. The content script waits (up to 15 s) for the compose dialog's textarea, fills the text (`fillComposer`), and attaches the images by setting a `DataTransfer` on the composer's `input[type=file]` and firing `change` (checked by hand on the live page: X shows the preview). If the composer never appears, it falls back to the clipboard; the dialog then says the text was copied.
+- **Dialog state.** The dialog keeps its content while open; it clears after "Post on X" succeeds or when closed with ×. Errors (offline, old daemon, AI failure) show inside the dialog, using the existing compose copy.
+- **Still no task or history** for these posts (non-goal unchanged).
