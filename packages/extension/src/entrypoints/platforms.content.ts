@@ -2,32 +2,13 @@ import { browser } from 'wxt/browser'
 import { runOnPage, type RunnerDeps } from '../content/runner'
 import { showToast } from '../content/toast'
 import { fillReplyHere, trackContextTarget } from '../content/replyTarget'
-import { boxStillHasNotes, fitImage, readComposer, fillComposer, trackComposeTarget } from '../content/composer'
+import { attachFiles, boxStillHasNotes, readComposer, fillComposer, trackComposeTarget, waitForComposer } from '../content/composer'
+import { encodeForAi } from '../core/imageEncode'
 import { xAdapter } from '../platforms/x/adapter'
 
-/** Re-encodes an attachment preview as JPEG within the daemon's size limit; null when it cannot be made to fit. */
 async function encodeImage(url: string): Promise<string | null> {
   try {
-    const bitmap = await createImageBitmap(await (await fetch(url)).blob())
-    try {
-      const natural = Math.max(bitmap.width, bitmap.height)
-      return await fitImage(natural, async (maxSide, quality) => {
-        const k = Math.min(1, maxSide / natural)
-        const canvas = document.createElement('canvas')
-        canvas.width = Math.max(1, Math.round(bitmap.width * k))
-        canvas.height = Math.max(1, Math.round(bitmap.height * k))
-        const ctx = canvas.getContext('2d')
-        if (ctx) {
-          // JPEG has no alpha: transparent pixels would turn black.
-          ctx.fillStyle = '#fff'
-          ctx.fillRect(0, 0, canvas.width, canvas.height)
-          ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-        }
-        return canvas.toDataURL('image/jpeg', quality).split(',')[1] ?? ''
-      })
-    } finally {
-      bitmap.close()
-    }
+    return await encodeForAi(await (await fetch(url)).blob())
   } catch {
     return null
   }
@@ -68,7 +49,7 @@ export default defineContentScript({
     // Right-click replies (X only): the background asks for the post under the last right-click and shows toasts here.
     const readTarget = xAdapter.matches(location.href) ? trackContextTarget(document) : () => null
     const composeTarget = xAdapter.matches(location.href) ? trackComposeTarget(document) : () => null
-    browser.runtime.onMessage.addListener((msg: { type?: string; text?: string; notes?: string; sourceUrl?: string; kind?: string }, _sender, sendResponse) => {
+    browser.runtime.onMessage.addListener((msg: { type?: string; images?: { name: string; type: string; data: string }[]; text?: string; notes?: string; sourceUrl?: string; kind?: string }, _sender, sendResponse) => {
       if (msg.type === 'crier:target') { sendResponse(readTarget()); return }
       if (msg.type === 'crier:composeRead') {
         const c = composeTarget()
@@ -86,6 +67,24 @@ export default defineContentScript({
         // Typing since the notes were read wins over the AI's post: it goes to the clipboard instead.
         if (c && boxStillHasNotes(c.box, msg.notes ?? '') && fillComposer(c.box, text)) { sendResponse(true); return }
         navigator.clipboard.writeText(text).then(() => sendResponse('copied'), () => sendResponse(false))
+        return true
+      }
+      if (msg.type === 'crier:composeLoad' && typeof msg.text === 'string' && xAdapter.matches(location.href)) {
+        const text = msg.text
+        const images = Array.isArray(msg.images) ? msg.images : []
+        const copy = () => navigator.clipboard.writeText(text).then(() => 'copied' as const, () => false as const)
+        void (async () => {
+          try {
+            const c = await waitForComposer(document, 15_000)
+            // The compose page is freshly opened: anything already in the box is the owner's own typing.
+            if (!c || !boxStillHasNotes(c.box, '') || !fillComposer(c.box, text)) return sendResponse(await copy())
+            const files = images.map((i) => new File([Uint8Array.from(atob(i.data), (ch) => ch.charCodeAt(0))], i.name, { type: i.type }))
+            if (files.length && !attachFiles(c.root, files)) return sendResponse(await copy())
+            sendResponse(true)
+          } catch {
+            sendResponse(await copy())
+          }
+        })()
         return true
       }
       if (msg.type === 'crier:fillReply' && typeof msg.text === 'string' && typeof msg.sourceUrl === 'string') {

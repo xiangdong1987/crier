@@ -93,3 +93,53 @@ export function trackComposeTarget(doc: Document): () => Composer | null {
   }, true)
   return () => (found?.box.isConnected ? found : null)
 }
+
+/** Puts files into the composer's media input the way picking them would, so X shows the attachment previews. */
+export function attachFiles(
+  root: Element,
+  files: File[],
+  makeList: (files: File[]) => FileList = (fs) => {
+    const dt = new DataTransfer()
+    for (const f of fs) dt.items.add(f)
+    return dt.files
+  },
+): boolean {
+  const input = root.querySelector<HTMLInputElement>('input[type="file"]')
+  if (!input || files.length === 0) return false
+  try {
+    input.files = makeList(files)
+  } catch {
+    return false
+  }
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+  return true
+}
+
+const DIALOG_GRACE_MS = 3000
+
+/**
+ * Waits for the compose page's box. The dialog's box wins; a box outside any dialog (the home box behind it) is
+ * accepted only after a short grace period, so it is not picked just because it renders first. Null on timeout.
+ */
+export function waitForComposer(doc: Document, timeoutMs: number): Promise<Composer | null> {
+  const look = (scopes: ParentNode[]): Composer | null => {
+    for (const scope of scopes) {
+      for (const t of scope.querySelectorAll('textarea')) {
+        const c = findComposer(t, doc.location)
+        if (c) return c
+      }
+    }
+    return null
+  }
+  return new Promise((resolve) => {
+    let waited = 0
+    const tick = () => {
+      const c = look([...doc.querySelectorAll('[role="dialog"]')]) ?? (waited >= DIALOG_GRACE_MS ? look([doc]) : null)
+      if (c) { resolve(c); return }
+      if (waited >= timeoutMs) { resolve(null); return }
+      waited += 250
+      setTimeout(tick, 250)
+    }
+    tick()
+  })
+}

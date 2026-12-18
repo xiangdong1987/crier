@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { boxStillHasNotes, fillComposer, findComposer, fitImage, readComposer } from './composer'
+import { afterEach, beforeEach } from 'vitest'
+import { attachFiles, boxStillHasNotes, fillComposer, findComposer, fitImage, readComposer, waitForComposer } from './composer'
 
 const loc = (pathname: string) => ({ pathname }) as Location
 
@@ -139,5 +140,59 @@ describe('boxStillHasNotes', () => {
     expect(boxStillHasNotes(box, 'my notes')).toBe(true)
     box.value = 'my notes, and I kept typing'
     expect(boxStillHasNotes(box, 'my notes')).toBe(false)
+  })
+})
+
+describe('attachFiles', () => {
+  it('sets the files and fires change', () => {
+    document.body.innerHTML = composerHtml()
+    const root = document.querySelector('.root')!
+    const input = root.querySelector('input')!
+    const onChange = vi.fn()
+    input.addEventListener('change', onChange)
+    const marker = { marker: true } as unknown as FileList
+    const files = [new File(['a'], 'a.png', { type: 'image/png' })]
+    const makeList = vi.fn(() => marker)
+    expect(attachFiles(root, files, makeList)).toBe(true)
+    expect(makeList).toHaveBeenCalledWith(files)
+    expect(input.files).toBe(marker)
+    expect(onChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns false without an input or files', () => {
+    document.body.innerHTML = '<div class="r"></div>' + composerHtml()
+    const file = new File(['a'], 'a.png', { type: 'image/png' })
+    expect(attachFiles(document.querySelector('.r')!, [file])).toBe(false)
+    expect(attachFiles(document.querySelector('.root')!, [])).toBe(false)
+  })
+})
+
+describe('waitForComposer', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+  const docAt = () => document
+
+  it('finds the dialog composer, preferring it over the home box', async () => {
+    document.body.innerHTML = `<div id="home">${composerHtml()}</div>`
+    const p = waitForComposer(docAt(), 5000)
+    await vi.advanceTimersByTimeAsync(300)
+    document.body.insertAdjacentHTML('beforeend', `<div role="dialog" id="dlg">${composerHtml()}</div>`)
+    await vi.advanceTimersByTimeAsync(300)
+    const c = await p
+    expect(c?.box).toBe(document.querySelector('#dlg textarea'))
+  })
+
+  it('falls back to a box outside any dialog after the grace period', async () => {
+    document.body.innerHTML = `<div id="home">${composerHtml()}</div>`
+    const p = waitForComposer(docAt(), 10_000)
+    await vi.advanceTimersByTimeAsync(3500)
+    expect((await p)?.box).toBe(document.querySelector('#home textarea'))
+  })
+
+  it('gives up with null after the timeout', async () => {
+    document.body.innerHTML = ''
+    const p = waitForComposer(docAt(), 1000)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(await p).toBeNull()
   })
 })
