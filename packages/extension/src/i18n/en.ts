@@ -34,6 +34,7 @@ export const en = {
   composeImageTooBig: 'Images must be under 5 MB',
   composeTooMany: 'Up to 4 images',
   composeCopiedX: 'Opened X; your post is on the clipboard, paste it there',
+  composePressCopy: 'X is open. Press Copy, then paste your post there',
   copyFailed: 'Copy failed, please copy the text from the side panel.',
   pasteFromPanel: 'Draft is on your clipboard from the side panel — paste it.',
   reported: 'Link reported.',

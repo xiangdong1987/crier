@@ -131,8 +131,8 @@ async function postOnX() {
       closeTimer = setTimeout(close, 1500)
     } else {
       // Not filled: keep the text and copy it from the panel, which has the user's focus.
-      await copyText(result.value)
-      if (r?.ok) info.value = t('composeCopiedX')
+      const copied = await copyText(result.value)
+      if (r?.ok) info.value = copied ? t('composeCopiedX') : t('composePressCopy')
       else error.value = t('composeFailed', { msg: r?.error ?? 'no answer' })
     }
   } catch (e) {

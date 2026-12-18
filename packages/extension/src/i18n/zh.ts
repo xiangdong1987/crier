@@ -35,6 +35,7 @@ export const zh: Record<keyof typeof en, string> = {
   composeImageTooBig: '图片需小于 5 MB',
   composeTooMany: '最多 4 张图',
   composeCopiedX: '已打开 X，帖子已复制，请粘贴',
+  composePressCopy: '已打开 X，请点「复制」后粘贴',
   copyFailed: '复制失败，请从侧边栏复制正文',
   pasteFromPanel: '正文已在剪贴板（侧边栏已复制），请粘贴',
   reported: '已回填链接',

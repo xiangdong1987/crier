@@ -187,6 +187,21 @@ describe('ComposeDialog', () => {
     expect(w.emitted('close')).toBeUndefined()
   })
 
+  it('opened but the clipboard refuses: says to press Copy and stays open', async () => {
+    copyText.mockResolvedValueOnce(false)
+    send.mockResolvedValueOnce({ ok: true, body: 'P' }).mockResolvedValueOnce({ ok: true, result: 'opened' })
+    const w = await mountDialog()
+    await w.find('[data-testid="notes"]').setValue('n')
+    await polishBtn(w).trigger('click')
+    await flushPromises()
+    await w.find('[data-testid="post"]').trigger('click')
+    await flushPromises()
+    expect(copyText).toHaveBeenCalledWith('P')
+    expect(w.find('.alert').text()).toBe('X is open. Press Copy, then paste your post there')
+    expect(w.find('[data-testid="result"]').exists()).toBe(true)
+    expect(w.emitted('close')).toBeUndefined()
+  })
+
   it('an open error shows composeFailed, keeps the text and copies it', async () => {
     send.mockResolvedValueOnce({ ok: true, body: 'P' }).mockResolvedValueOnce({ ok: false, error: 'could not open X' })
     const w = await mountDialog()
