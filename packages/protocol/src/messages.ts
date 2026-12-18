@@ -11,6 +11,12 @@ export const EXTENSION_IDS: readonly string[] = [EXTENSION_ID]
 /** HTTP path (POST) where the Crier extension fetches a pairing code without a terminal. */
 export const AUTO_PAIR_PATH = '/pair-code'
 
+/** Feature flag the daemon lists in `welcome.features` when it can draft posts. */
+export const FEATURE_DRAFT_POST = 'draft_post'
+export const MAX_POST_IMAGES = 4
+/** Max base64 length of one draft_post_image `data` (a downscaled JPEG). */
+export const POST_IMAGE_MAX_B64 = 240_000
+
 export type ExtToDaemon =
   | { type: 'hello'; key: string }
   | { type: 'pair'; code: string; extensionId: string }
@@ -22,10 +28,14 @@ export type ExtToDaemon =
   | { type: 'image'; id: string; index: number }
   /** Ask the local AI to draft a reply to a post the human right-clicked; `id` is the request id. */
   | { type: 'draft_reply'; id: string; channel: 'x'; sourceUrl: string; author: string; text: string }
+  /** One screenshot for a draft_post, sent before it; `index` < MAX_POST_IMAGES. */
+  | { type: 'draft_post_image'; id: string; index: number; mediaType: 'image/jpeg'; data: string }
+  /** Ask the local AI to write a post from the human's notes and the `imageCount` images already sent under `id`. */
+  | { type: 'draft_post'; id: string; channel: 'x'; notes: string; imageCount: number }
 
 export type DaemonToExt =
   | { type: 'paired'; key: string }
-  | { type: 'welcome'; protocolVersion: number }
+  | { type: 'welcome'; protocolVersion: number; features?: string[] }
   | { type: 'snapshot'; tasks: StoredTask[] }
   | { type: 'ping' }
   /** `status` is the task's current status when an action was refused because of it. */
@@ -50,11 +60,19 @@ export const ExtToDaemonSchema: z.ZodType<ExtToDaemon> = z.discriminatedUnion('t
     type: z.literal('draft_reply'), id: z.string().min(1).max(64), channel: z.literal('x'), sourceUrl: httpUrl,
     author: z.string().max(100), text: z.string().trim().min(1).max(5000),
   }),
+  z.object({
+    type: z.literal('draft_post_image'), id: z.string().min(1).max(64), index: z.number().int().min(0).max(MAX_POST_IMAGES - 1),
+    mediaType: z.literal('image/jpeg'), data: z.string().min(1).max(POST_IMAGE_MAX_B64),
+  }),
+  z.object({
+    type: z.literal('draft_post'), id: z.string().min(1).max(64), channel: z.literal('x'),
+    notes: z.string().max(5000), imageCount: z.number().int().min(0).max(MAX_POST_IMAGES),
+  }),
 ])
 
 export const DaemonToExtSchema: z.ZodType<DaemonToExt> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('paired'), key: z.string() }),
-  z.object({ type: z.literal('welcome'), protocolVersion: z.number() }),
+  z.object({ type: z.literal('welcome'), protocolVersion: z.number(), features: z.array(z.string()).optional() }),
   z.object({ type: z.literal('snapshot'), tasks: z.array(StoredTaskSchema) }),
   z.object({ type: z.literal('ping') }),
   z.object({ type: z.literal('error'), code: z.enum(['bad_key', 'bad_code', 'bad_request']), message: z.string(), status: z.enum(TASK_STATUSES).optional() }),
