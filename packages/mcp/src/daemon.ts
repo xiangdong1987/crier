@@ -43,6 +43,10 @@ const AgentRequest = z.object({
 })
 const Statuses = z.array(z.enum(TASK_STATUSES)).optional()
 
+function isPostImageFrame(data: RawData): boolean {
+  try { return (JSON.parse(String(data)) as { type?: unknown } | null)?.type === 'draft_post_image' } catch { return false }
+}
+
 function reject(socket: Duplex, status: number, text: string) {
   socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
   socket.destroy()
@@ -173,17 +177,16 @@ export async function startDaemon(opts: {
   /** Screenshots that arrived ahead of their draft_post, by id; dropped 30 s after the first one. */
   const postImages = new Map<string, { images: PostImage[]; timer: NodeJS.Timeout }>()
 
-  function storePostImage(m: Extract<ExtToDaemon, { type: 'draft_post_image' }>): string | null {
+  function storePostImage(m: Extract<ExtToDaemon, { type: 'draft_post_image' }>) {
     let entry = postImages.get(m.id)
     if (!entry) {
-      if (postImages.size >= MAX_POST_IMAGES) return 'too many images waiting'
+      if (postImages.size >= MAX_POST_IMAGES) return
       const timer = setTimeout(() => postImages.delete(m.id), POST_IMAGE_TTL_MS)
       timer.unref()
       entry = { images: [], timer }
       postImages.set(m.id, entry)
     }
     entry.images[m.index] = { mediaType: m.mediaType, data: m.data }
-    return null
   }
 
   function takePostImages(id: string): PostImage[] {
@@ -259,8 +262,8 @@ export async function startDaemon(opts: {
         return
       }
       case 'draft_post_image': {
-        const refuse = storePostImage(m)
-        if (refuse) send(ws, { type: 'error', code: 'bad_request', message: refuse })
+        // Never answered, even when dropped: draft_post then fails with the missing-images error.
+        storePostImage(m)
         return
       }
       case 'draft_post': {
@@ -318,6 +321,11 @@ export async function startDaemon(opts: {
         if (!res.success) throw new Error(res.error.issues[0]?.message ?? 'invalid message')
         parsed = res.data
       } catch (e) {
+        // Image frames are never answered: the extension waits for exactly one reply to its draft_post.
+        if (authed && !isBinary && isPostImageFrame(data)) {
+          process.stderr.write(`crier: dropped a malformed draft_post_image: ${(e as Error).message}\n`)
+          return
+        }
         if (authed) send(ws, { type: 'error', code: 'bad_request', message: `malformed message: ${(e as Error).message}` })
         else fail('bad_request', 'malformed message')
         return

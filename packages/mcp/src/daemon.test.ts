@@ -677,6 +677,22 @@ describe('posts composed in X', () => {
     expect(await e.next('error')).toMatchObject({ message: 'too many drafts running; try again shortly' })
   })
 
+  it('image frames never get a reply', async () => {
+    const generatePost = vi.fn(async () => 'x')
+    const e = await ready(generatePost)
+    const msgs: any[] = []
+    e.ws.on('message', (d) => msgs.push(JSON.parse(String(d))))
+    for (const id of ['a', 'b', 'c', 'd', 'e']) e.send(IMG(id, 0)) // the fifth id is over the limit
+    e.send({ ...IMG('big', 0), data: 'x'.repeat(240_001) })
+    for (const id of ['e', 'big']) {
+      e.send({ ...POST, id, imageCount: 1 })
+      expect(await e.next('draft_accepted')).toEqual({ type: 'draft_accepted', id })
+      expect(await e.next('draft_done')).toMatchObject({ id, ok: false, error: 'some images did not arrive; try again' })
+    }
+    expect(msgs.filter((m) => m.type === 'error')).toEqual([])
+    expect(generatePost).not.toHaveBeenCalled()
+  })
+
   it('generator failure is reported', async () => {
     const e = await ready(async () => { throw new Error('boom') })
     e.send({ ...POST, id: 'p1' })
