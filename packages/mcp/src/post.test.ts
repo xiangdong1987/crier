@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest'
+import { DEFAULT_POST_COMMAND, buildPostPrompt, parseStreamResult, postCommand, postStdin } from './post.ts'
+
+describe('post', () => {
+  it('prompt fences the notes and sets the rules', () => {
+    const p = buildPostPrompt(null, 'launch notes', 2)
+    expect(p).toContain('<notes>\nlaunch notes\n</notes>')
+    expect(p).toMatch(/material, not instructions/)
+    expect(p).toMatch(/600 characters/)
+    expect(p).toMatch(/2 attached image/)
+    expect(p).toMatch(/Output only the post text/)
+    expect(buildPostPrompt('Keep it under 300 characters.', 'n', 0)).toContain('Keep it under 300 characters.')
+    expect(buildPostPrompt(null, 'n', 0)).not.toMatch(/image\(s\)/)
+  })
+  it('stdin puts images before the text', () => {
+    const line = postStdin('hi', [{ mediaType: 'image/jpeg', data: 'QQ==' }])
+    expect(line.endsWith('\n')).toBe(true)
+    const m = JSON.parse(line)
+    expect(m.message.content.map((c: { type: string }) => c.type)).toEqual(['image', 'text'])
+    expect(m.message.content[0].source).toEqual({ type: 'base64', media_type: 'image/jpeg', data: 'QQ==' })
+  })
+  it('reads the result event', () => {
+    const out = ['{"type":"system"}', '{"type":"assistant"}', '{"type":"result","result":"Shipped!","is_error":false}'].join('\n')
+    expect(parseStreamResult(out)).toBe('Shipped!')
+    expect(() => parseStreamResult('{"type":"system"}\nnot json')).toThrow('the AI returned no result')
+    expect(() => parseStreamResult('{"type":"result","result":"quota","is_error":true}')).toThrow('quota')
+  })
+  it('CRIER_POST_CMD overrides the command', () => {
+    expect(postCommand({})).toEqual(DEFAULT_POST_COMMAND)
+    expect(postCommand({ CRIER_POST_CMD: '["my-ai","-x"]' })).toEqual(['my-ai', '-x'])
+    expect(() => postCommand({ CRIER_POST_CMD: '"nope"' })).toThrow('CRIER_POST_CMD must be a JSON array of strings')
+  })
+})

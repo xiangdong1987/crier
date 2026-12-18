@@ -7,15 +7,20 @@ import { spawn } from 'node:child_process'
 /** No tools, no saved session, no MCP servers or settings hooks: the AI can only write text. Not --bare: that needs an API key. */
 export const DEFAULT_REPLY_COMMAND = ['claude', '-p', '--tools', '', '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '']
 
-export function replyCommand(env: NodeJS.ProcessEnv): string[] {
-  const raw = env.CRIER_REPLY_CMD
-  if (raw === undefined || raw === '') return DEFAULT_REPLY_COMMAND
+/** Read a command override from an env var: a JSON array of strings, or the default when unset. */
+export function commandFromEnv(env: NodeJS.ProcessEnv, name: string, fallback: string[]): string[] {
+  const raw = env[name]
+  if (raw === undefined || raw === '') return fallback
   let cmd: unknown
   try { cmd = JSON.parse(raw) } catch { cmd = null }
   if (!Array.isArray(cmd) || cmd.length === 0 || !cmd.every((s) => typeof s === 'string') || cmd[0] === '') {
-    throw new Error('CRIER_REPLY_CMD must be a JSON array of strings')
+    throw new Error(`${name} must be a JSON array of strings`)
   }
   return cmd as string[]
+}
+
+export function replyCommand(env: NodeJS.ProcessEnv): string[] {
+  return commandFromEnv(env, 'CRIER_REPLY_CMD', DEFAULT_REPLY_COMMAND)
 }
 
 const DEFAULT_VOICE = 'Write like a real person: short, helpful and friendly, not promotional. Reply in the language of the post.'
@@ -71,7 +76,7 @@ export function runGenerator(cmd: string[], prompt: string, opts: { cwd: string;
     const done = (fn: () => void) => { if (!settled) { settled = true; clearTimeout(timer); fn() } }
     const timer = setTimeout(() => {
       child.kill('SIGKILL')
-      done(() => reject(new Error(`reply generation timed out after ${opts.timeoutMs / 1000} s`)))
+      done(() => reject(new Error(`generation timed out after ${opts.timeoutMs / 1000} s`)))
     }, opts.timeoutMs)
     child.stdout.on('data', (d) => { out += d })
     child.stderr.on('data', (d) => { err += d })

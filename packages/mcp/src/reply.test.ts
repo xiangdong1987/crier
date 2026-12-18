@@ -71,7 +71,7 @@ describe('runGenerator', () => {
 
   it('kills a command that runs too long', async () => {
     await expect(runGenerator([node, '-e', 'setTimeout(() => {}, 5000)'], 'p', { ...opts, timeoutMs: 200 }))
-      .rejects.toThrow('reply generation timed out after 0.2 s')
+      .rejects.toThrow('generation timed out after 0.2 s')
   })
 })
 
