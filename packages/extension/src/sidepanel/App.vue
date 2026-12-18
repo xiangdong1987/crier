@@ -4,7 +4,8 @@ import type { StoredTask } from '@crier/protocol'
 import { splitTasks, todayPostedCount } from '../core/task'
 import { t } from '../i18n'
 import { openSettings, send, watchSnapshot } from './api'
-import { gearIcon } from './icons'
+import ComposeDialog from './ComposeDialog.vue'
+import { gearIcon, platformIcon } from './icons'
 import RecentList from './RecentList.vue'
 import SetupGuide from './SetupGuide.vue'
 import TaskCard from './TaskCard.vue'
@@ -14,6 +15,7 @@ const tasks = ref<StoredTask[]>([])
 const state = ref('')
 const lastError = ref<string | null>(null)
 const now = ref(Date.now())
+const composing = ref(false)
 
 const groups = computed(() => splitTasks(tasks.value, now.value))
 const postedToday = computed(() => todayPostedCount(tasks.value, now.value))
@@ -60,6 +62,12 @@ onUnmounted(() => {
         {{ t('stats', { n: groups.pending.length, m: postedToday }) }}
       </span>
       <span class="spacer" />
+      <button
+        v-if="loaded && !needsSetup" class="icon-btn" data-testid="open-compose"
+        :title="t('composeOpenDialog')" :aria-label="t('composeOpenDialog')" @click="composing = true"
+      >
+        <span class="ico" v-html="platformIcon('x')" />
+      </button>
       <button class="icon-btn" :title="t('settingsLink')" :aria-label="t('settingsLink')" @click="openSettings()">
         <span class="ico" v-html="gearIcon" />
       </button>
@@ -92,5 +100,7 @@ onUnmounted(() => {
         <RecentList v-if="groups.recent.length" :tasks="groups.recent" />
       </template>
     </main>
+
+    <ComposeDialog v-if="composing" @close="composing = false" />
   </div>
 </template>
