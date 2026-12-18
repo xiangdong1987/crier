@@ -2,7 +2,26 @@ import { browser } from 'wxt/browser'
 import { runOnPage, type RunnerDeps } from '../content/runner'
 import { showToast } from '../content/toast'
 import { fillReplyHere, trackContextTarget } from '../content/replyTarget'
+import { fitImage, readComposer, fillComposer, trackComposeTarget } from '../content/composer'
 import { xAdapter } from '../platforms/x/adapter'
+
+/** Re-encodes an attachment preview as JPEG within the daemon's size limit; null when it cannot be made to fit. */
+async function encodeImage(url: string): Promise<string | null> {
+  try {
+    const bitmap = await createImageBitmap(await (await fetch(url)).blob())
+    const natural = Math.max(bitmap.width, bitmap.height)
+    return await fitImage(natural, async (maxSide, quality) => {
+      const k = Math.min(1, maxSide / natural)
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(bitmap.width * k))
+      canvas.height = Math.max(1, Math.round(bitmap.height * k))
+      canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+      return canvas.toDataURL('image/jpeg', quality).split(',')[1] ?? ''
+    })
+  } catch {
+    return null
+  }
+}
 
 export default defineContentScript({
   matches: [
@@ -38,8 +57,26 @@ export default defineContentScript({
     void runOnPage(deps)
     // Right-click replies (X only): the background asks for the post under the last right-click and shows toasts here.
     const readTarget = xAdapter.matches(location.href) ? trackContextTarget(document) : () => null
+    const composeTarget = xAdapter.matches(location.href) ? trackComposeTarget(document) : () => null
     browser.runtime.onMessage.addListener((msg: { type?: string; text?: string; sourceUrl?: string; kind?: string }, _sender, sendResponse) => {
       if (msg.type === 'crier:target') { sendResponse(readTarget()); return }
+      if (msg.type === 'crier:composeRead') {
+        const c = composeTarget()
+        if (!c) { sendResponse(null); return }
+        const { notes, imageUrls } = readComposer(c)
+        void Promise.all(imageUrls.map(encodeImage)).then((all) => {
+          const images = all.filter((b): b is string => !!b)
+          sendResponse({ notes, images, skipped: all.length - images.length })
+        })
+        return true
+      }
+      if (msg.type === 'crier:composeFill' && typeof msg.text === 'string') {
+        const text = msg.text
+        const c = composeTarget()
+        if (c && fillComposer(c.box, text)) { sendResponse(true); return }
+        navigator.clipboard.writeText(text).then(() => sendResponse('copied'), () => sendResponse(false))
+        return true
+      }
       if (msg.type === 'crier:fillReply' && typeof msg.text === 'string' && typeof msg.sourceUrl === 'string') {
         const filled = xAdapter.matches(location.href) && fillReplyHere(document, location.href, msg.sourceUrl, msg.text)
         sendResponse(filled ? { baseline: [...xAdapter.baselineLinks(document)] } : null)
