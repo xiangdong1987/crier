@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_POST_COMMAND, buildPostPrompt, parseStreamResult, postCommand, postStdin } from './post.ts'
+import { DEFAULT_POST_COMMAND, buildPostPrompt, parseStreamResult, postCommand, postStdin, streamError } from './post.ts'
 
 describe('post', () => {
   it('prompt fences the notes and sets the rules', () => {
@@ -24,6 +24,11 @@ describe('post', () => {
     expect(parseStreamResult(out)).toBe('Shipped!')
     expect(() => parseStreamResult('{"type":"system"}\nnot json')).toThrow('the AI returned no result')
     expect(() => parseStreamResult('{"type":"result","result":"quota","is_error":true}')).toThrow('quota')
+  })
+  it('streamError finds an is_error result only', () => {
+    expect(streamError('{"type":"result","result":"quota","is_error":true}')).toBe('quota')
+    expect(streamError('{"type":"result","result":"ok","is_error":false}')).toBeNull()
+    expect(streamError('garbage')).toBeNull()
   })
   it('CRIER_POST_CMD overrides the command', () => {
     expect(postCommand({})).toEqual(DEFAULT_POST_COMMAND)

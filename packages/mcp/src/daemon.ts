@@ -11,7 +11,7 @@ import { writeJsonAtomic } from './paths.ts'
 import { Pairing, EXTENSION_ID_RE } from './pairing.ts'
 import { TaskStore } from './store.ts'
 import { CHUNK_BYTES, dropImages, pruneImages, readImage, stageImages } from './images.ts'
-import { buildPostPrompt, parseStreamResult, postCommand, postStdin, type PostImage } from './post.ts'
+import { buildPostPrompt, parseStreamResult, postCommand, streamError, postStdin, type PostImage } from './post.ts'
 import { buildPrompt, cleanReply, replyCommand, runGenerator } from './reply.ts'
 
 export interface DaemonHandle {
@@ -84,7 +84,7 @@ export async function startDaemon(opts: {
   const generatePost = opts.generatePost ?? (async ({ prompt, images }: { prompt: string; images: PostImage[] }) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crier-post-'))
     try {
-      return parseStreamResult(await runGenerator(postCommand(process.env), postStdin(prompt, images), { cwd: dir, timeoutMs: POST_TIMEOUT_MS }))
+      return parseStreamResult(await runGenerator(postCommand(process.env), postStdin(prompt, images), { cwd: dir, timeoutMs: POST_TIMEOUT_MS, failureFromStdout: streamError }))
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
@@ -210,7 +210,7 @@ export async function startDaemon(opts: {
         return
       }
       const body = cleanReply(await generatePost({ prompt: buildPostPrompt(readVoice(), m.notes, m.imageCount), images }))
-      done(body ? { ok: true, body } : { ok: false, error: 'the AI returned an empty reply' })
+      done(body ? { ok: true, body } : { ok: false, error: 'the AI returned an empty post' })
     } catch (e) {
       done({ ok: false, error: (e as Error).message })
     } finally {
@@ -271,7 +271,7 @@ export async function startDaemon(opts: {
         const refuse = m.notes.trim() === '' && m.imageCount === 0 ? 'nothing to write from'
           : drafting.has(key) ? 'already drafting this post'
           : drafting.size >= MAX_DRAFTING ? 'too many drafts running; try again shortly' : null
-        if (refuse) { send(ws, { type: 'error', code: 'bad_request', message: refuse }); return }
+        if (refuse) { takePostImages(m.id); send(ws, { type: 'error', code: 'bad_request', message: refuse }); return }
         drafting.add(key)
         send(ws, { type: 'draft_accepted', id: m.id })
         void draftPost(m, takePostImages(m.id))

@@ -67,7 +67,7 @@ export function resolveCommand(name: string, env: NodeJS.ProcessEnv, exists: (p:
   return name
 }
 
-export function runGenerator(cmd: string[], prompt: string, opts: { cwd: string; timeoutMs: number }): Promise<string> {
+export function runGenerator(cmd: string[], prompt: string, opts: { cwd: string; timeoutMs: number; failureFromStdout?: (out: string) => string | null }): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(resolveCommand(cmd[0], process.env), cmd.slice(1), { cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'] })
     let out = ''
@@ -84,7 +84,7 @@ export function runGenerator(cmd: string[], prompt: string, opts: { cwd: string;
       e.code === 'ENOENT' ? `cannot find command ${cmd[0]}` : `${cmd[0]} failed: ${e.message}`))))
     child.on('close', (code) => done(() => (code === 0
       ? resolve(out)
-      : reject(new Error(`${cmd[0]} exited with code ${code}: ${err.trim().slice(0, 200)}`)))))
+      : reject(new Error(`${cmd[0]} exited with code ${code}: ${opts.failureFromStdout?.(out) ?? (err.trim() || out.trim()).slice(-200)}`)))))
     child.stdin.on('error', () => { /* the command may exit without reading stdin */ })
     child.stdin.end(prompt)
   })

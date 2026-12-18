@@ -693,6 +693,42 @@ describe('posts composed in X', () => {
     expect(generatePost).not.toHaveBeenCalled()
   })
 
+  it('an empty post says so', async () => {
+    const e = await ready(async () => '  ""  ')
+    e.send({ ...POST, id: 'p1' })
+    await e.next('draft_accepted')
+    expect(await e.next('draft_done')).toMatchObject({ id: 'p1', ok: false, error: 'the AI returned an empty post' })
+  })
+
+  it('a refused draft_post drops its stored images', async () => {
+    const generatePost = vi.fn(async () => 'x')
+    const e = await ready(generatePost)
+    e.send(IMG('p1', 0))
+    e.send({ ...POST, id: 'p1', notes: ' ', imageCount: 0 })
+    expect(await e.next('error')).toMatchObject({ message: 'nothing to write from' })
+    e.send({ ...POST, id: 'p1', imageCount: 1 })
+    await e.next('draft_accepted')
+    expect(await e.next('draft_done')).toMatchObject({ ok: false, error: 'some images did not arrive; try again' })
+    expect(generatePost).not.toHaveBeenCalled()
+  })
+
+  it('a CLI that exits non-zero surfaces its stream-json error', async () => {
+    const script = `console.log(JSON.stringify({type:'result',is_error:true,result:'Credit balance is too low'})); process.exit(1)`
+    const old = process.env.CRIER_POST_CMD
+    process.env.CRIER_POST_CMD = JSON.stringify([process.execPath, '-e', script])
+    try {
+      await start()
+      const key = await pairExt()
+      const { e } = await helloExt(key)
+      e.send({ ...POST, id: 'p1' })
+      await e.next('draft_accepted')
+      expect(await e.next('draft_done')).toMatchObject({ ok: false, error: expect.stringContaining('Credit balance is too low') })
+    } finally {
+      if (old === undefined) delete process.env.CRIER_POST_CMD
+      else process.env.CRIER_POST_CMD = old
+    }
+  })
+
   it('generator failure is reported', async () => {
     const e = await ready(async () => { throw new Error('boom') })
     e.send({ ...POST, id: 'p1' })

@@ -64,6 +64,13 @@ describe('runGenerator', () => {
     await expect(runGenerator(['no-such-cmd-xyz'], 'p', opts)).rejects.toThrow('cannot find command no-such-cmd-xyz')
   })
 
+  it('reports the stdout tail when stderr is empty, or what failureFromStdout finds', async () => {
+    const script = 'console.log("x".repeat(300) + "THE-END"); process.exit(2)'
+    await expect(runGenerator([node, '-e', script], 'p', opts)).rejects.toThrow(/exited with code 2: x+THE-END$/)
+    await expect(runGenerator([node, '-e', script], 'p', { ...opts, failureFromStdout: () => 'custom' }))
+      .rejects.toThrow(/exited with code 2: custom$/)
+  })
+
   it('reports a non-zero exit with stderr', async () => {
     await expect(runGenerator([node, '-e', 'console.error("boom"); process.exit(3)'], 'p', opts))
       .rejects.toThrow(/exited with code 3: boom/)

@@ -55,3 +55,11 @@ export function parseStreamResult(out: string): string {
   if (last.is_error === true) throw new Error(result || 'the AI returned an error')
   return result
 }
+
+/** The error text of an `is_error` result in stream-json output, or null when there is none. */
+export function streamError(out: string): string | null {
+  try { parseStreamResult(out); return null } catch (e) {
+    const m = (e as Error).message
+    return m === 'the AI returned no result' ? null : m
+  }
+}
