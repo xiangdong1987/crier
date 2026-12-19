@@ -1,6 +1,6 @@
 {
   "name": "crier-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local MCP server and daemon for Crier: your local AI drafts posts, the Crier Chrome extension fills them in, you press send.",
   "type": "module",
   "license": "MIT",
