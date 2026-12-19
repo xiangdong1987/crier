@@ -2,7 +2,7 @@
   "name": "crier-extension",
   "description": "Posting tasks from your local AI, in a side panel that fills them into X, Reddit and Xiaohongshu compose pages.",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "license": "MIT",
   "scripts": {

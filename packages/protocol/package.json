@@ -1,11 +1,22 @@
 {
   "name": "@crier/protocol",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "license": "MIT",
-  "exports": { ".": "./src/index.ts", "./limits": "./src/limits.ts" },
-  "scripts": { "test": "vitest run", "typecheck": "tsc --noEmit -p ." },
-  "dependencies": { "zod": "^3.25.76" },
-  "devDependencies": { "typescript": "^5.9.3", "vitest": "^3.2.7" }
+  "exports": {
+    ".": "./src/index.ts",
+    "./limits": "./src/limits.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  }
 }
