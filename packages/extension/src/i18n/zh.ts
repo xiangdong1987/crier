@@ -28,6 +28,7 @@ export const zh: Record<keyof typeof en, string> = {
   composeNotesPlaceholder: '大概想发什么？几句话或链接',
   composePolish: 'AI 润色',
   polishPointsPlaceholder: '想怎么改？比如：短一点、提一下开源',
+  markDone: '完成',
   polishing: '润色中…',
   composeRewrite: '重写',
   composeResult: '润色结果（可直接改）',

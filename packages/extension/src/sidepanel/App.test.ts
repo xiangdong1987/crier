@@ -266,6 +266,15 @@ describe('side panel', () => {
     expect(w.find('[data-testid=points-input]').exists()).toBe(false)
   })
 
+  it('Done marks an opened task posted; pending tasks have no Done', async () => {
+    reply([task({ id: 'p' }), task({ id: 'o', status: 'opened' })])
+    const w = await mountApp()
+    const cards = w.findAll('[data-testid=card]')
+    expect(cards[0].find('[data-testid=done]').exists()).toBe(false)
+    await cards[1].get('[data-testid=done]').trigger('click')
+    expect(send).toHaveBeenCalledWith({ type: 'task:done', taskId: 'o' })
+  })
+
   it('manual link: rejects non-http(s), sends valid ones', async () => {
     reply([task({ status: 'opened' })])
     const w = await mountApp()

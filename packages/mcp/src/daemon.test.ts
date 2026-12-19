@@ -98,7 +98,7 @@ async function pairExt(): Promise<string> {
 async function helloExt(key: string) {
   const e = await ext()
   e.send({ type: 'hello', key })
-  expect(await e.next()).toEqual({ type: 'welcome', protocolVersion: PROTOCOL_VERSION, features: ['draft_post'] })
+  expect(await e.next()).toEqual({ type: 'welcome', protocolVersion: PROTOCOL_VERSION, features: ['draft_post', 'mark_done'] })
   const snap = await e.next()
   expect(snap.type).toBe('snapshot')
   return { e, snap }
@@ -223,6 +223,22 @@ describe('task flow', () => {
 
     const res = await call(a, 'results', {})
     expect(res.result).toEqual([expect.objectContaining({ id, status: 'posted', postedUrl: 'https://x.com/me/status/2' })])
+  })
+
+  it('posted without a url marks the task done with no link', async () => {
+    await start()
+    const key = await pairExt()
+    const { e } = await helloExt(key)
+    const a = await agent()
+    const id = (await call(a, 'push', { tasks: [TASK], agent: 'Test Agent' })).result[0].id
+    e.send({ type: 'open', id })
+    expect(await e.next('ack')).toEqual({ type: 'ack', id, status: 'opened' })
+    e.send({ type: 'posted', id })
+    expect(await e.next('ack')).toEqual({ type: 'ack', id, status: 'posted' })
+    e.send({ type: 'posted', id })
+    expect(await e.next('ack')).toEqual({ type: 'ack', id, status: 'posted' })
+    const res = await call(a, 'results', {})
+    expect(res.result).toEqual([expect.objectContaining({ id, status: 'posted', postedUrl: null })])
   })
 
   it('malformed messages get bad_request without closing; edit/skip/cancel work', async () => {
@@ -611,7 +627,7 @@ describe('posts composed in X', () => {
     const key = await pairExt()
     const e = await ext()
     e.send({ type: 'hello', key })
-    expect(await e.next('welcome')).toMatchObject({ features: ['draft_post'] })
+    expect(await e.next('welcome')).toMatchObject({ features: ['draft_post', 'mark_done'] })
   })
 
   it('draft_post with images drafts and answers draft_done', async () => {
