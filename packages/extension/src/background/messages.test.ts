@@ -15,13 +15,14 @@ const opened = (id: string): StoredTask => ({ ...task(id), status: 'opened' })
 function setup(source: Partial<TaskSource> = {}, tasks: StoredTask[] = [opened('t1')]) {
   const bindings = createBindings(memoryArea())
   const src = {
-    markOpened: vi.fn(async () => {}), reportLink: vi.fn(async () => {}),
+    markOpened: vi.fn(async () => {}), reportLink: vi.fn(async () => {}), markDone: vi.fn(async () => {}),
     reject: vi.fn(async () => {}), editText: vi.fn(async () => {}), ...source,
   } as unknown as TaskSource
   const refresh = vi.fn(async () => {})
   const openTab = vi.fn(async () => 42 as number | undefined)
   const conn = {
     state: vi.fn(() => 'connected' as const),
+    supports: vi.fn((_f: string) => true),
     connect: vi.fn(async () => {}),
     pair: vi.fn(async () => ({ ok: true })),
     unpair: vi.fn(async () => {}),
@@ -186,6 +187,26 @@ describe('task:link', () => {
     const r = (await s.handle({ type: 'task:link', taskId: 't1', url: 'https://x.com/a' })) as { ok: boolean }
     expect(r.ok).toBe(false)
     expect(s.src.reportLink).not.toHaveBeenCalled()
+  })
+})
+
+describe('task:done', () => {
+  it('marks an opened task done without a link', async () => {
+    const s = setup()
+    expect(await s.handle({ type: 'task:done', taskId: 't1' })).toEqual({ ok: true })
+    expect(s.src.markDone).toHaveBeenCalledWith('t1')
+  })
+  it('rejects a task that is not opened', async () => {
+    const s = setup({}, [task('t1')])
+    const r = (await s.handle({ type: 'task:done', taskId: 't1' })) as { ok: boolean }
+    expect(r.ok).toBe(false)
+    expect(s.src.markDone).not.toHaveBeenCalled()
+  })
+  it('asks for an update when the daemon cannot mark done', async () => {
+    const s = setup()
+    s.conn.supports.mockReturnValue(false)
+    expect(await s.handle({ type: 'task:done', taskId: 't1' })).toEqual({ ok: false, error: 'update' })
+    expect(s.src.markDone).not.toHaveBeenCalled()
   })
 })
 

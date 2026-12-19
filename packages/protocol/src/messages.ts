@@ -12,7 +12,7 @@ export const EXTENSION_IDS: readonly string[] = [EXTENSION_ID]
 /** HTTP path (POST) where the Crier extension fetches a pairing code without a terminal. */
 export const AUTO_PAIR_PATH = '/pair-code'
 
-export { FEATURE_DRAFT_POST, MAX_POST_IMAGES, POST_IMAGE_MAX_B64 } from './limits'
+export { FEATURE_DRAFT_POST, FEATURE_MARK_DONE, MAX_POST_IMAGES, POST_IMAGE_MAX_B64 } from './limits'
 
 export type ExtToDaemon =
   | { type: 'hello'; key: string }
@@ -20,7 +20,8 @@ export type ExtToDaemon =
   | { type: 'open'; id: string }
   | { type: 'skip'; id: string; reason?: string }
   | { type: 'edit'; id: string; body: string; title?: string | null }
-  | { type: 'posted'; id: string; url: string }
+  /** Without `url` the human marked it done by hand (needs FEATURE_MARK_DONE). */
+  | { type: 'posted'; id: string; url?: string }
   /** Ask for image `index` of a task; answered with image_chunk messages. */
   | { type: 'image'; id: string; index: number }
   /** Ask the local AI to draft a reply to a post the human right-clicked; `id` is the request id. */
@@ -51,7 +52,7 @@ export const ExtToDaemonSchema: z.ZodType<ExtToDaemon> = z.discriminatedUnion('t
   z.object({ type: z.literal('open'), id: z.string() }),
   z.object({ type: z.literal('skip'), id: z.string(), reason: z.string().max(2000).optional() }),
   z.object({ type: z.literal('edit'), id: z.string(), body: bodyField, title: titleField.nullable().optional() }),
-  z.object({ type: z.literal('posted'), id: z.string(), url: httpUrl }),
+  z.object({ type: z.literal('posted'), id: z.string(), url: httpUrl.optional() }),
   z.object({ type: z.literal('image'), id: z.string(), index: z.number().int().min(0).max(MAX_IMAGES - 1) }),
   z.object({
     type: z.literal('draft_reply'), id: z.string().min(1).max(64), channel: z.literal('x'), sourceUrl: httpUrl,

@@ -1,3 +1,4 @@
+import { FEATURE_MARK_DONE } from '@crier/protocol/limits'
 import { adapterFor } from '../platforms'
 import { RejectedError, type TaskSource } from '../core/source'
 import type { StoredTask } from '@crier/protocol'
@@ -13,6 +14,7 @@ export type Msg =
   | { type: 'task:reject'; taskId: string; reason?: string }
   | { type: 'task:edit'; taskId: string; body: string; title?: string | null }
   | { type: 'task:link'; taskId: string; url: string }
+  | { type: 'task:done'; taskId: string }
   | { type: 'tab:claim' }
   | { type: 'tab:filled'; baseline: string[] }
   | { type: 'tab:published'; url: string }
@@ -34,7 +36,7 @@ export interface Sender {
 
 export interface HandlerDeps {
   source: TaskSource
-  conn: Pick<DaemonConnection, 'state' | 'lastError' | 'connect' | 'pair' | 'unpair' | 'fetchImage'>
+  conn: Pick<DaemonConnection, 'state' | 'lastError' | 'supports' | 'connect' | 'pair' | 'unpair' | 'fetchImage'>
   getSnapshot(): Promise<Snapshot>
   /** Make sure the daemon connection is up and the latest snapshot is stored. */
   refresh(): Promise<void>
@@ -49,7 +51,7 @@ export interface HandlerDeps {
 type Result = { ok: true } | { ok: false; error: string }
 
 const EXTENSION_PAGE_ONLY = new Set<Msg['type']>([
-  'tasks:get', 'tasks:refresh', 'task:open', 'task:reject', 'task:edit', 'task:link', 'conn:pair', 'conn:unpair',
+  'tasks:get', 'tasks:refresh', 'task:open', 'task:reject', 'task:edit', 'task:link', 'task:done', 'conn:pair', 'conn:unpair',
   'compose:draft', 'compose:open',
 ])
 
@@ -140,6 +142,12 @@ export function createMessageHandler(d: HandlerDeps) {
         if (!task || task.status !== 'opened') return { ok: false, error: 'Only an opened task can take a link' }
         if (!isHttpUrl(msg.url)) return { ok: false, error: 'The link must start with http:// or https://' }
         return withSource((s) => s.reportLink(msg.taskId, msg.url))
+      }
+      case 'task:done': {
+        const task = await findTask(msg.taskId)
+        if (!task || task.status !== 'opened') return { ok: false, error: 'Only an opened task can be marked done' }
+        if (d.conn.state() === 'connected' && !d.conn.supports(FEATURE_MARK_DONE)) return { ok: false, error: 'update' }
+        return withSource((s) => s.markDone(msg.taskId))
       }
       case 'tab:claim': {
         const bound = await boundTask(sender)

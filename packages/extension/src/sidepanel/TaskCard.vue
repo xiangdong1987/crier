@@ -40,7 +40,7 @@ async function run(msg: Parameters<typeof send>[0]): Promise<boolean> {
   try {
     const r = (await send(msg)) as { ok?: boolean; error?: string } | undefined
     if (r && r.ok === false) {
-      error.value = t('actionFailed', { msg: r.error ?? '' })
+      error.value = r.error === 'update' ? t('composeUpdate') : t('actionFailed', { msg: r.error ?? '' })
       return false
     }
   } catch (e) {
@@ -98,6 +98,10 @@ async function saveEdit() {
   const msg: Parameters<typeof send>[0] = { type: 'task:edit', taskId: props.task.id, body: bodyDraft.value }
   if (props.task.kind === 'original') msg.title = titleDraft.value.trim() || null
   if (await run(msg)) editing.value = false
+}
+
+function markDone() {
+  void run({ type: 'task:done', taskId: props.task.id })
 }
 
 function skip() {
@@ -168,6 +172,7 @@ async function submitLink() {
         </template>
         <template v-else>
           <button class="btn btn-primary" data-testid="reopen" @click="go()">{{ t('reopen') }}</button>
+          <button class="btn btn-secondary" data-testid="done" @click="markDone">{{ t('markDone') }}</button>
           <button class="btn btn-secondary" data-testid="edit" @click="startEdit">{{ t('edit') }}</button>
           <button class="btn btn-secondary" data-testid="manual" @click="linking = !linking">{{ t('manualLink') }}</button>
         </template>

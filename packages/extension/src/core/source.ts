@@ -9,6 +9,8 @@ export interface TaskSource {
   reject(id: string, reason?: string): Promise<void>
   editText(id: string, body: string, title?: string | null): Promise<void>
   reportLink(id: string, url: string): Promise<void>
+  /** Posted by hand, no link to report. */
+  markDone(id: string): Promise<void>
 }
 
 /** TaskSource backed by the local daemon. */
@@ -23,5 +25,6 @@ export function createDaemonSource(conn: Pick<DaemonConnection, 'send'>): TaskSo
     reject: (id, reason) => call(reason === undefined ? { type: 'skip', id } : { type: 'skip', id, reason }),
     editText: (id, body, title) => call(title === undefined ? { type: 'edit', id, body } : { type: 'edit', id, body, title }),
     reportLink: (id, url) => call({ type: 'posted', id, url }),
+    markDone: (id) => call({ type: 'posted', id }),
   }
 }

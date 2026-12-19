@@ -27,6 +27,7 @@ export const en = {
   composeNotesPlaceholder: 'What is the post about? A few words or links',
   composePolish: 'AI polish',
   polishPointsPlaceholder: 'What to change? e.g. shorter, mention it is open source',
+  markDone: 'Done',
   polishing: 'Polishing…',
   composeRewrite: 'Rewrite',
   composeResult: 'Your post (you can edit it)',

@@ -5,7 +5,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
-import { AUTO_PAIR_PATH, EXTENSION_IDS, ExtToDaemonSchema, FEATURE_DRAFT_POST, MAX_POST_IMAGES, PROTOCOL_VERSION, TASK_STATUSES, validateTaskInput, type DaemonToExt, type ExtToDaemon, type TaskStatus } from '@crier/protocol'
+import { AUTO_PAIR_PATH, EXTENSION_IDS, ExtToDaemonSchema, FEATURE_DRAFT_POST, FEATURE_MARK_DONE, MAX_POST_IMAGES, PROTOCOL_VERSION, TASK_STATUSES, validateTaskInput, type DaemonToExt, type ExtToDaemon, type TaskStatus } from '@crier/protocol'
 import { z } from 'zod'
 import { writeJsonAtomic } from './paths.ts'
 import { Pairing, EXTENSION_ID_RE } from './pairing.ts'
@@ -249,7 +249,7 @@ export async function startDaemon(opts: {
     switch (m.type) {
       case 'open': r = await store.transition(m.id, (target = 'opened')); break
       case 'skip': r = await store.transition(m.id, (target = 'skipped'), { skipReason: m.reason ?? null }); break
-      case 'posted': r = await store.transition(m.id, (target = 'posted'), { postedUrl: m.url }); break
+      case 'posted': r = await store.transition(m.id, (target = 'posted'), { postedUrl: m.url ?? null }); break
       case 'edit': r = await store.edit(m.id, m.body, m.title); break
       case 'image': await sendImage(ws, m.id, m.index); return
       case 'draft_reply': {
@@ -283,8 +283,8 @@ export async function startDaemon(opts: {
     }
     if (r.ok && r.status) { send(ws, { type: 'ack', id: m.id, status: r.status }); return }
     // A repeated or late action that the task already reflects is a success, not a conflict.
-    // A repeated `posted` only counts when it carries the same url; a different one would be dropped.
-    const conflictingUrl = m.type === 'posted' && store.list().find((t) => t.id === m.id)?.postedUrl !== m.url
+    // A repeated `posted` only counts when it carries the same url (or none); a different one would be dropped.
+    const conflictingUrl = m.type === 'posted' && m.url !== undefined && store.list().find((t) => t.id === m.id)?.postedUrl !== m.url
     if (!r.error && target !== null && r.status === target && !conflictingUrl) { send(ws, { type: 'ack', id: m.id, status: target }); return }
     const message = r.error === 'write_failed'
       ? `could not save; task status is ${r.status}`
@@ -367,7 +367,7 @@ export async function startDaemon(opts: {
           clearTimeout(authTimer)
           if (ext && ext !== ws) ext.close(4000, 'replaced')
           ext = ws
-          send(ws, { type: 'welcome', protocolVersion: PROTOCOL_VERSION, features: [FEATURE_DRAFT_POST] })
+          send(ws, { type: 'welcome', protocolVersion: PROTOCOL_VERSION, features: [FEATURE_DRAFT_POST, FEATURE_MARK_DONE] })
           send(ws, snapshot())
           heartbeat = setInterval(() => send(ws, { type: 'ping' }), heartbeatMs)
           return
