@@ -15,6 +15,8 @@ const bodyDraft = ref('')
 const titleDraft = ref('')
 const link = ref('')
 const error = ref('')
+const points = ref('')
+const polishing = ref(false)
 
 const label = computed(() => `${t(`channel.${props.task.channel}`)} · ${t(props.task.kind === 'reply' ? 'kindReply' : 'kindOriginal')}`)
 const community = computed(() => {
@@ -62,8 +64,34 @@ function go() {
 function startEdit() {
   bodyDraft.value = props.task.body
   titleDraft.value = props.task.title ?? ''
+  points.value = ''
   linking.value = false
   editing.value = true
+}
+
+/** The draft and the owner's points, as notes for the local AI's post writer (X only). */
+function polishNotes(): string {
+  const parts = ["Rewrite this draft for X with the changes below. Keep the draft's language unless the changes ask otherwise."]
+  if (props.task.kind === 'reply' && props.task.sourceSummary) parts.push(`It replies to this post: ${props.task.sourceSummary}`)
+  parts.push(`Current draft:\n${bodyDraft.value}`, `Changes:\n${points.value.trim()}`)
+  return parts.join('\n\n')
+}
+
+async function polish() {
+  if (polishing.value || !points.value.trim()) return
+  error.value = ''
+  polishing.value = true
+  try {
+    const r = (await send({ type: 'compose:draft', notes: polishNotes(), images: [] })) as
+      { ok: true; body: string } | { ok: false; error?: string } | undefined
+    if (r?.ok) bodyDraft.value = r.body
+    else if (r?.error === 'update') error.value = t('composeUpdate')
+    else error.value = t('composeFailed', { msg: r?.error ?? 'no answer' })
+  } catch (e) {
+    error.value = t('composeFailed', { msg: e instanceof Error ? e.message : String(e) })
+  } finally {
+    polishing.value = false
+  }
 }
 
 async function saveEdit() {
@@ -109,9 +137,18 @@ async function submitLink() {
 
     <template v-if="editing">
       <input v-if="task.kind === 'original'" v-model="titleDraft" class="input" data-testid="title-input" :placeholder="t('titleLabel')" />
-      <textarea v-model="bodyDraft" class="input textarea" data-testid="body-input" rows="6" />
+      <textarea v-model="bodyDraft" class="input textarea" data-testid="body-input" rows="6" :disabled="polishing" />
+      <div v-if="task.channel === 'x'" class="inline-form">
+        <input
+          v-model="points" class="input" data-testid="points-input" :placeholder="t('polishPointsPlaceholder')"
+          :disabled="polishing" @keydown.enter="polish"
+        />
+        <button class="btn btn-secondary" data-testid="polish" :disabled="polishing || !points.trim()" @click="polish">
+          {{ polishing ? t('polishing') : t('composePolish') }}
+        </button>
+      </div>
       <div class="actions">
-        <button class="btn btn-primary" data-testid="save" @click="saveEdit">{{ t('save') }}</button>
+        <button class="btn btn-primary" data-testid="save" :disabled="polishing" @click="saveEdit">{{ t('save') }}</button>
         <button class="btn btn-ghost" @click="editing = false">{{ t('cancel') }}</button>
       </div>
     </template>

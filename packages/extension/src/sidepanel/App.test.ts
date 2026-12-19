@@ -223,6 +223,49 @@ describe('side panel', () => {
     expect(send).toHaveBeenCalledWith({ type: 'task:edit', taskId: 't1', body: 'Better reply' })
   })
 
+  it('AI polish rewrites the draft with the points, and only Save stores it', async () => {
+    reply([task()])
+    send.mockImplementation(async (m: { type: string }) =>
+      m.type === 'tasks:get' ? { tasks: [task()], state: 'connected' }
+        : m.type === 'compose:draft' ? { ok: true, body: 'Polished reply' } : { ok: true })
+    const w = await mountApp()
+    await w.get('[data-testid=edit]').trigger('click')
+    expect(w.get('[data-testid=polish]').attributes('disabled')).toBeDefined()
+    await w.get('[data-testid=points-input]').setValue('shorter, mention MIT')
+    await w.get('[data-testid=polish]').trigger('click')
+    await flushPromises()
+    const draft = send.mock.calls.map((c) => c[0]).find((m) => m.type === 'compose:draft')
+    expect(draft.images).toEqual([])
+    expect(draft.notes).toContain('draft body')
+    expect(draft.notes).toContain('shorter, mention MIT')
+    expect(draft.notes).toContain('original post')
+    expect((w.get('[data-testid=body-input]').element as HTMLTextAreaElement).value).toBe('Polished reply')
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'task:edit' }))
+    await w.get('[data-testid=save]').trigger('click')
+    expect(send).toHaveBeenCalledWith({ type: 'task:edit', taskId: 't1', body: 'Polished reply' })
+  })
+
+  it('AI polish keeps the draft and shows the error when the AI fails', async () => {
+    send.mockImplementation(async (m: { type: string }) =>
+      m.type === 'tasks:get' ? { tasks: [task()], state: 'connected' }
+        : m.type === 'compose:draft' ? { ok: false, error: 'boom' } : { ok: true })
+    const w = await mountApp()
+    await w.get('[data-testid=edit]').trigger('click')
+    await w.get('[data-testid=points-input]').setValue('punchier')
+    await w.get('[data-testid=polish]').trigger('click')
+    await flushPromises()
+    expect((w.get('[data-testid=body-input]').element as HTMLTextAreaElement).value).toBe('draft body')
+    expect(w.text()).toContain('boom')
+  })
+
+  it('AI polish is offered for X tasks only', async () => {
+    reply([task({ channel: 'reddit', kind: 'original', title: 'T', community: 'x' })])
+    const w = await mountApp()
+    await w.get('[data-testid=edit]').trigger('click')
+    expect(w.find('[data-testid=polish]').exists()).toBe(false)
+    expect(w.find('[data-testid=points-input]').exists()).toBe(false)
+  })
+
   it('manual link: rejects non-http(s), sends valid ones', async () => {
     reply([task({ status: 'opened' })])
     const w = await mountApp()
