@@ -12,7 +12,7 @@ export type Msg =
   | { type: 'tasks:refresh' }
   | { type: 'task:open'; taskId: string }
   | { type: 'task:reject'; taskId: string; reason?: string }
-  | { type: 'task:edit'; taskId: string; body: string; title?: string | null }
+  | { type: 'task:edit'; taskId: string; body: string; title?: string | null; points?: string }
   | { type: 'task:link'; taskId: string; url: string }
   | { type: 'task:done'; taskId: string }
   | { type: 'tab:claim' }
@@ -136,7 +136,9 @@ export function createMessageHandler(d: HandlerDeps) {
       case 'task:reject':
         return withSource((s) => s.reject(msg.taskId, msg.reason))
       case 'task:edit':
-        return withSource((s) => s.editText(msg.taskId, msg.body, msg.title))
+        return withSource((s) => msg.points
+          ? s.editText(msg.taskId, msg.body, msg.title, msg.points)
+          : s.editText(msg.taskId, msg.body, msg.title))
       case 'task:link': {
         const task = await findTask(msg.taskId)
         if (!task || task.status !== 'opened') return { ok: false, error: 'Only an opened task can take a link' }

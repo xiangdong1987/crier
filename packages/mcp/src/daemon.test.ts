@@ -1,3 +1,4 @@
+import { setVault } from './vault.ts'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -239,6 +240,32 @@ describe('task flow', () => {
     expect(await e.next('ack')).toEqual({ type: 'ack', id, status: 'posted' })
     const res = await call(a, 'results', {})
     expect(res.result).toEqual([expect.objectContaining({ id, status: 'posted', postedUrl: null })])
+  })
+
+  it('a posted task becomes a note in the vault, with the saved polish points', async () => {
+    await start()
+    const key = await pairExt()
+    const { e } = await helloExt(key)
+    const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'crier-vault-'))
+    try {
+      setVault(home, vault)
+      const a = await agent()
+      const id = (await call(a, 'push', { tasks: [TASK], agent: 'Test Agent' })).result[0].id
+      e.send({ type: 'edit', id, body: 'polished hello', points: 'shorter' })
+      expect(await e.next('ack')).toMatchObject({ id })
+      e.send({ type: 'open', id })
+      await e.next('ack')
+      e.send({ type: 'posted', id, url: 'https://x.com/me/status/7' })
+      expect(await e.next('ack')).toEqual({ type: 'ack', id, status: 'posted' })
+      const dir = path.join(vault, 'posted')
+      await vi.waitFor(() => expect(fs.readdirSync(dir)).toHaveLength(1))
+      const md = fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]), 'utf8')
+      expect(md).toContain('polished hello')
+      expect(md).toContain('url: https://x.com/me/status/7')
+      expect(md).toContain('- shorter')
+    } finally {
+      fs.rmSync(vault, { recursive: true, force: true })
+    }
   })
 
   it('malformed messages get bad_request without closing; edit/skip/cancel work', async () => {
@@ -565,6 +592,24 @@ describe('right-click replies', () => {
       id: done.taskId, agent: 'right-click', channel: 'x', kind: 'reply', status: 'pending',
       body: 'Have you tried caching deps?', sourceUrl: REQ.sourceUrl, sourceSummary: REQ.text,
     })
+  })
+
+  it('drafts with the vault voice and facts', async () => {
+    const g = manual()
+    const e = await ready(g.generate)
+    const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'crier-vault-'))
+    try {
+      setVault(home, vault)
+      fs.writeFileSync(path.join(vault, 'voice.md'), 'Dry humour, short.')
+      fs.writeFileSync(path.join(vault, 'facts.md'), 'Game: https://example.com/town')
+      e.send({ ...REQ, id: 'r1' })
+      await e.next('draft_accepted')
+      await vi.waitFor(() => expect(g.pending).toHaveLength(1))
+      expect(g.prompts[0]).toContain('Dry humour, short.')
+      expect(g.prompts[0]).toContain('Game: https://example.com/town')
+    } finally {
+      fs.rmSync(vault, { recursive: true, force: true })
+    }
   })
 
   it('reports a failed or empty generation without creating a task', async () => {

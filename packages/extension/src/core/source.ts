@@ -7,7 +7,8 @@ export class RejectedError extends Error {}
 export interface TaskSource {
   markOpened(id: string): Promise<void>
   reject(id: string, reason?: string): Promise<void>
-  editText(id: string, body: string, title?: string | null): Promise<void>
+  /** `points`: what the human asked AI polish to change, kept by the daemon for its notes. */
+  editText(id: string, body: string, title?: string | null, points?: string): Promise<void>
   reportLink(id: string, url: string): Promise<void>
   /** Posted by hand, no link to report. */
   markDone(id: string): Promise<void>
@@ -23,7 +24,9 @@ export function createDaemonSource(conn: Pick<DaemonConnection, 'send'>): TaskSo
   return {
     markOpened: (id) => call({ type: 'open', id }),
     reject: (id, reason) => call(reason === undefined ? { type: 'skip', id } : { type: 'skip', id, reason }),
-    editText: (id, body, title) => call(title === undefined ? { type: 'edit', id, body } : { type: 'edit', id, body, title }),
+    editText: (id, body, title, points) => call({
+      type: 'edit', id, body, ...(title === undefined ? {} : { title }), ...(points ? { points } : {}),
+    }),
     reportLink: (id, url) => call({ type: 'posted', id, url }),
     markDone: (id) => call({ type: 'posted', id }),
   }

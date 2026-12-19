@@ -92,6 +92,18 @@ On x.com, right-click a post and choose **Crier: AI reply to this post**. The da
 - Write your voice in `~/.crier/voice.md`: who you are, what you make, the tone, the language, and when it is fine to mention your product. Without it replies are short, helpful, not promotional, in the language of the post.
 - Up to 2 replies are drafted at a time, and only one per post.
 
+## Notes folder (memory)
+
+Point Crier at a folder of Markdown notes, such as a folder in your Obsidian vault, and it becomes the AI's memory:
+
+```bash
+npx -y crier-mcp vault "/path/to/vault/Crier"
+```
+
+- **Read:** before every reply, post or AI polish, the daemon puts `voice.md` (who you are and how you write; it replaces `~/.crier/voice.md`) and `facts.md` (your links, product names, numbers) into the prompt. The AI uses those facts. When a link or fact is missing, it leaves a `[placeholder]` and does not go looking for it.
+- **Write:** each task that ends up posted becomes one note in `posted/`. The note holds the text, where it was posted, what it replied to, and the AI polish points you used.
+- File names can be changed in `~/.crier/vault.json`. The AI gets no file access: the daemon reads only those two files and writes only to `posted/`. Use `crier-mcp vault` to see the current folder and `crier-mcp vault --off` to stop.
+
 ## Write a post in X's compose box
 
 - On x.com, jot notes and paste screenshots in the post box, right-click inside it and choose **Crier: AI write this post**. Your local AI reads the notes, screenshots and links and replaces the notes with the post; you check it and press Post yourself.

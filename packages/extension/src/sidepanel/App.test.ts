@@ -242,7 +242,7 @@ describe('side panel', () => {
     expect((w.get('[data-testid=body-input]').element as HTMLTextAreaElement).value).toBe('Polished reply')
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'task:edit' }))
     await w.get('[data-testid=save]').trigger('click')
-    expect(send).toHaveBeenCalledWith({ type: 'task:edit', taskId: 't1', body: 'Polished reply' })
+    expect(send).toHaveBeenCalledWith({ type: 'task:edit', taskId: 't1', body: 'Polished reply', points: 'shorter, mention MIT' })
   })
 
   it('AI polish keeps the draft and shows the error when the AI fails', async () => {

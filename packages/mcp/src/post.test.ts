@@ -12,6 +12,14 @@ describe('post', () => {
     expect(buildPostPrompt('Keep it under 300 characters.', 'n', 0)).toContain('Keep it under 300 characters.')
     expect(buildPostPrompt(null, 'n', 0)).not.toMatch(/image\(s\)/)
   })
+
+  it('carries the facts and forbids guessing links', () => {
+    const p = buildPostPrompt(null, 'n', 0, 'Game: https://example.com/town')
+    expect(p).toContain('<facts>\nGame: https://example.com/town\n</facts>')
+    expect(p).toMatch(/do not search for it or guess/)
+    expect(buildPostPrompt(null, 'n', 0)).not.toContain('<facts>')
+    expect(buildPostPrompt(null, 'n', 0)).toMatch(/do not search for it or guess/)
+  })
   it('stdin puts images before the text', () => {
     const line = postStdin('hi', [{ mediaType: 'image/jpeg', data: 'QQ==' }])
     expect(line.endsWith('\n')).toBe(true)

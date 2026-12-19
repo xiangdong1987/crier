@@ -344,6 +344,8 @@ describe('misc', () => {
     expect(await s.handle({ type: 'task:reject', taskId: 't1' })).toEqual({ ok: false, error: 'cannot skip task in status posted' })
     expect(await s.handle({ type: 'task:edit', taskId: 't1', body: 'b' })).toEqual({ ok: true })
     expect(s.src.editText).toHaveBeenCalledWith('t1', 'b', undefined)
+    expect(await s.handle({ type: 'task:edit', taskId: 't1', body: 'b', points: 'shorter' })).toEqual({ ok: true })
+    expect(s.src.editText).toHaveBeenLastCalledWith('t1', 'b', undefined, 'shorter')
   })
 })
 
