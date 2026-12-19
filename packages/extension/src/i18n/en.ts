@@ -26,6 +26,8 @@ export const en = {
   composeAddImages: 'Paste, drop or add screenshots (up to 4)',
   composeNotesPlaceholder: 'What is the post about? A few words or links',
   composePolish: 'AI polish',
+  polishPointsPlaceholder: 'What to change? e.g. shorter, mention it is open source',
+  polishing: 'Polishing…',
   composeRewrite: 'Rewrite',
   composeResult: 'Your post (you can edit it)',
   composePostOnX: 'Post on X',
