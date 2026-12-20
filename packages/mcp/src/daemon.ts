@@ -11,6 +11,7 @@ import { writeJsonAtomic } from './paths.ts'
 import { Pairing, EXTENSION_ID_RE } from './pairing.ts'
 import { TaskStore } from './store.ts'
 import { CHUNK_BYTES, dropImages, pruneImages, readImage, stageImages } from './images.ts'
+import { addPoints, takePoints, vaultContext, writePostedNote } from './vault.ts'
 import { buildPostPrompt, parseStreamResult, postCommand, streamError, postStdin, type PostImage } from './post.ts'
 import { buildPrompt, cleanReply, replyCommand, runGenerator } from './reply.ts'
 
@@ -209,17 +210,14 @@ export async function startDaemon(opts: {
         done({ ok: false, error: 'some images did not arrive; try again' })
         return
       }
-      const body = cleanReply(await generatePost({ prompt: buildPostPrompt(readVoice(), m.notes, m.imageCount), images }))
+      const ctx = vaultContext(home)
+      const body = cleanReply(await generatePost({ prompt: buildPostPrompt(ctx.voice, m.notes, m.imageCount, ctx.facts), images }))
       done(body ? { ok: true, body } : { ok: false, error: 'the AI returned an empty post' })
     } catch (e) {
       done({ ok: false, error: (e as Error).message })
     } finally {
       drafting.delete(`post:${m.id}`)
     }
-  }
-
-  function readVoice(): string | null {
-    try { return fs.readFileSync(path.join(home, 'voice.md'), 'utf8') } catch { return null }
   }
 
   /** Draft in the background, store it as a reply task, and tell whichever extension is connected by then. */
@@ -229,7 +227,8 @@ export async function startDaemon(opts: {
       else if (!r.ok) process.stderr.write(`crier: reply draft failed: ${r.error}\n`)
     }
     try {
-      const body = cleanReply(await generate(buildPrompt(readVoice(), m)))
+      const ctx = vaultContext(home)
+      const body = cleanReply(await generate(buildPrompt(ctx.voice, m, ctx.facts)))
       if (!body) { done({ ok: false, error: 'the AI returned an empty reply' }); return }
       const [r] = await store.push([{
         channel: 'x', kind: 'reply', body, sourceUrl: m.sourceUrl, sourceSummary: m.text.slice(0, 200), reason: 'Right-click reply',
@@ -281,7 +280,11 @@ export async function startDaemon(opts: {
         send(ws, { type: 'error', code: 'bad_request', message: `unexpected ${m.type} after hello` })
         return
     }
-    if (r.ok && r.status) { send(ws, { type: 'ack', id: m.id, status: r.status }); return }
+    if (r.ok && r.status) {
+      send(ws, { type: 'ack', id: m.id, status: r.status })
+      afterAction(m, r.status)
+      return
+    }
     // A repeated or late action that the task already reflects is a success, not a conflict.
     // A repeated `posted` only counts when it carries the same url (or none); a different one would be dropped.
     const conflictingUrl = m.type === 'posted' && m.url !== undefined && store.list().find((t) => t.id === m.id)?.postedUrl !== m.url
@@ -294,6 +297,21 @@ export async function startDaemon(opts: {
     send(ws, r.status === null
       ? { type: 'error', code: 'bad_request', message }
       : { type: 'error', code: 'bad_request', message, status: r.status })
+  }
+
+  /** Vault memory: keep polish points, and write a note once a task is posted. Never fails the action. */
+  function afterAction(m: ExtToDaemon, status: TaskStatus) {
+    try {
+      if (m.type === 'edit' && m.points) addPoints(home, m.id, m.points)
+      if (m.type === 'skip') takePoints(home, m.id)
+      if (m.type !== 'posted' || status !== 'posted') return
+      const task = store.list().find((t) => t.id === m.id)
+      if (!task) return
+      void writePostedNote(home, task, takePoints(home, m.id))
+        .catch((e: unknown) => process.stderr.write(`crier: could not write the vault note: ${(e as Error).message}\n`))
+    } catch (e) {
+      process.stderr.write(`crier: vault memory failed: ${(e as Error).message}\n`)
+    }
   }
 
   function onExtConnection(ws: WebSocket, origin: string) {

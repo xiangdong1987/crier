@@ -17,6 +17,8 @@ const link = ref('')
 const error = ref('')
 const points = ref('')
 const polishing = ref(false)
+/** Points of the AI polishes behind the current draft, sent with Save for the notes folder. */
+const usedPoints = ref<string[]>([])
 
 const label = computed(() => `${t(`channel.${props.task.channel}`)} · ${t(props.task.kind === 'reply' ? 'kindReply' : 'kindOriginal')}`)
 const community = computed(() => {
@@ -65,6 +67,7 @@ function startEdit() {
   bodyDraft.value = props.task.body
   titleDraft.value = props.task.title ?? ''
   points.value = ''
+  usedPoints.value = []
   linking.value = false
   editing.value = true
 }
@@ -84,7 +87,10 @@ async function polish() {
   try {
     const r = (await send({ type: 'compose:draft', notes: polishNotes(), images: [] })) as
       { ok: true; body: string } | { ok: false; error?: string } | undefined
-    if (r?.ok) bodyDraft.value = r.body
+    if (r?.ok) {
+      bodyDraft.value = r.body
+      usedPoints.value.push(points.value.trim())
+    }
     else if (r?.error === 'update') error.value = t('composeUpdate')
     else error.value = t('composeFailed', { msg: r?.error ?? 'no answer' })
   } catch (e) {
@@ -97,6 +103,7 @@ async function polish() {
 async function saveEdit() {
   const msg: Parameters<typeof send>[0] = { type: 'task:edit', taskId: props.task.id, body: bodyDraft.value }
   if (props.task.kind === 'original') msg.title = titleDraft.value.trim() || null
+  if (usedPoints.value.length && msg.type === 'task:edit') msg.points = usedPoints.value.join('; ')
   if (await run(msg)) editing.value = false
 }
 

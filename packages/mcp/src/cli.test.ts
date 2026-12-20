@@ -70,6 +70,22 @@ describe('crier-mcp CLI', () => {
     expect(r.stdout).toMatch(/not paired/i)
   }, 30_000)
 
+  it('vault sets, shows and turns off the notes folder', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crier-vault-'))
+    try {
+      expect(run('vault').stdout).toMatch(/no notes folder/i)
+      const r = run('vault', dir)
+      expect(r.status).toBe(0)
+      expect(JSON.parse(fs.readFileSync(path.join(home, 'vault.json'), 'utf8')).dir).toBe(dir)
+      expect(run('vault').stdout).toContain(dir)
+      expect(run('vault', path.join(dir, 'missing')).status).toBe(1)
+      expect(run('vault', '--off').status).toBe(0)
+      expect(fs.existsSync(path.join(home, 'vault.json'))).toBe(false)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('unknown command prints usage and exits 2', () => {
     const r = run('bogus')
     expect(r.status).toBe(2)
