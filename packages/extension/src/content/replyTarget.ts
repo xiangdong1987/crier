@@ -17,7 +17,7 @@ function statusOf(a: Element): RegExpMatchArray | null {
  * The post inside an X article. Its own permalink is the timestamp link: the one wrapping a <time>
  * (older layout), else the first status link (newer layout). Elements of a nested (quoted) article are skipped.
  */
-export function readPost(article: Element): ReplyTarget | null {
+export function readPost(article: Element, withStats = false): ReplyTarget | null {
   const own = (el: Element) => el.closest(X_SELECTORS.article) === article
   const links = [...article.querySelectorAll('a[href]')].filter((a) => own(a) && statusOf(a))
   const link = links.find((a) => a.querySelector('time')) ?? links[0]
@@ -31,7 +31,10 @@ export function readPost(article: Element): ReplyTarget | null {
   if (!textEl || !text) return null
   const post: ReplyTarget = { sourceUrl: `https://x.com/${m[1]}/status/${m[2]}`, author: m[1], text: text.slice(0, 5000) }
   const label = marked ? undefined : translatedLabel(article, textEl)
-  return label ? { ...post, translatedFrom: label } : post
+  if (label) post.translatedFrom = label
+  const stats = withStats ? readStats(article) : undefined
+  if (stats) post.stats = stats
+  return post
 }
 
 /**
@@ -50,14 +53,34 @@ function translatedLabel(article: Element, body: Element): string | undefined {
   return undefined
 }
 
-/** Remembers the article under the last right-click; the returned function reads its post (null if none). */
-export function trackContextTarget(doc: Document): () => ReplyTarget | null {
+/** The counts X shows under a post, from its action bar's label (e.g. "479 replies, 1801 reposts, 14143 likes"). */
+function readStats(article: Element): string | undefined {
+  const bar = [...article.querySelectorAll('[role="group"][aria-label]')]
+    .find((g) => g.closest(X_SELECTORS.article) === article && /\d/.test(g.getAttribute('aria-label') ?? ''))
+  return bar?.getAttribute('aria-label')?.trim().slice(0, 500) || undefined
+}
+
+/**
+ * Remembers the article under the last right-click; the returned function reads its post (null if none),
+ * with the counts X shows when `withStats`.
+ */
+export function trackContextTarget(doc: Document): (withStats?: boolean) => ReplyTarget | null {
   let article: Element | null = null
   doc.addEventListener('contextmenu', (e) => {
     const el = e.target instanceof Element ? e.target : null
     article = el?.closest(X_SELECTORS.article) ?? null
   }, true)
-  return () => (article ? readPost(article) : null)
+  return (withStats = false) => (article ? readPost(article, withStats) : null)
+}
+
+/** On a post's page, the top-level post with that id and its counts; null until X has rendered it. */
+export function readStatusPost(doc: Document, statusId: string): ReplyTarget | null {
+  for (const a of doc.querySelectorAll(X_SELECTORS.article)) {
+    if (a.parentElement?.closest(X_SELECTORS.article)) continue
+    const post = readPost(a, true)
+    if (post && post.sourceUrl.endsWith(`/status/${statusId}`)) return post
+  }
+  return null
 }
 
 /**

@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { StoredTask } from '@crier/protocol'
-import { MAX_VAULT_FILE_CHARS, readVault, setVault, vaultContext, writePostedNote } from './vault.ts'
+import { MAX_VAULT_FILE_CHARS, readVault, savePatterns, setVault, vaultContext, writeAnalysisNote, writePostedNote } from './vault.ts'
 
 let home: string
 let dir: string
@@ -28,13 +28,15 @@ describe('vault config', () => {
   it('is off by default, set with defaults, and off again', () => {
     expect(readVault(home)).toBeNull()
     setVault(home, dir)
-    expect(readVault(home)).toEqual({ dir, voice: 'voice.md', facts: 'facts.md', posted: 'posted' })
+    expect(readVault(home)).toEqual({ dir, voice: 'voice.md', facts: 'facts.md', posted: 'posted', analyses: 'analyses', patterns: 'patterns.md' })
     setVault(home, null)
     expect(readVault(home)).toBeNull()
   })
   it('keeps custom file names and ignores a broken or relative config', () => {
-    fs.writeFileSync(path.join(home, 'vault.json'), JSON.stringify({ dir, voice: '人设.md', posted: '已发' }))
-    expect(readVault(home)).toEqual({ dir, voice: '人设.md', facts: 'facts.md', posted: '已发' })
+    fs.writeFileSync(path.join(home, 'vault.json'), JSON.stringify({ dir, voice: '人设.md', posted: '已发', patterns: '发帖模式.md' }))
+    expect(readVault(home)).toEqual({ dir, voice: '人设.md', facts: 'facts.md', posted: '已发', analyses: 'analyses', patterns: '发帖模式.md' })
+    setVault(home, dir)
+    expect(readVault(home)?.patterns).toBe('发帖模式.md')
     fs.writeFileSync(path.join(home, 'vault.json'), '{oops')
     expect(readVault(home)).toBeNull()
     fs.writeFileSync(path.join(home, 'vault.json'), JSON.stringify({ dir: 'relative/dir' }))
@@ -57,14 +59,52 @@ describe('vaultContext', () => {
   })
   it('falls back to ~/.crier/voice.md, and has no facts without a vault', () => {
     fs.writeFileSync(path.join(home, 'voice.md'), 'Home voice')
-    expect(vaultContext(home)).toEqual({ voice: 'Home voice', facts: null })
+    expect(vaultContext(home)).toEqual({ voice: 'Home voice', facts: null, patterns: null })
     setVault(home, dir)
-    expect(vaultContext(home)).toEqual({ voice: 'Home voice', facts: null })
+    expect(vaultContext(home)).toEqual({ voice: 'Home voice', facts: null, patterns: null })
   })
   it('never reads outside the folder', () => {
     fs.writeFileSync(path.join(home, 'secret.md'), 'secret')
     fs.writeFileSync(path.join(home, 'vault.json'), JSON.stringify({ dir, facts: '../' + path.basename(home) + '/secret.md' }))
     expect(vaultContext(home).facts).toBeNull()
+  })
+})
+
+describe('analysis notes and the patterns file', () => {
+  const post = { sourceUrl: 'https://x.com/SpaceX/status/2134363928826159404', author: 'SpaceX',
+    text: 'Starship moving to the pad\nfor Flight 16', stats: '479 replies, 14143 likes' }
+  const at = new Date('2026-12-20T09:30:00Z')
+
+  it('writes one analysis note with the post, its counts and the analysis, never overwriting', async () => {
+    setVault(home, dir)
+    const rel = await writeAnalysisNote(home, post, '## Hook\nShort.', at)
+    expect(rel).toBe(path.join('analyses', '2026-12-20-spacex-26159404.md'))
+    const md = fs.readFileSync(path.join(dir, rel!), 'utf8')
+    expect(md).toMatch(/^---\nsource_url: https:\/\/x.com\/SpaceX\/status\/2134363928826159404\nauthor: SpaceX\nanalyzed_at: /)
+    expect(md).toContain('> Starship moving to the pad\n> for Flight 16')
+    expect(md).toContain('479 replies, 14143 likes')
+    expect(md).toContain('## Hook\nShort.')
+    const again = await writeAnalysisNote(home, post, 'second', at)
+    expect(again).toBe(path.join('analyses', '2026-12-20-spacex-26159404-2.md'))
+    expect(fs.readFileSync(path.join(dir, rel!), 'utf8')).toContain('## Hook')
+  })
+
+  it('has no analysis note or patterns file without a vault', async () => {
+    expect(await writeAnalysisNote(home, post, 'a', at)).toBeNull()
+    expect(await savePatterns(home, 'p')).toBeNull()
+  })
+
+  it('reads the patterns file into the context and backs it up before saving a new one', async () => {
+    setVault(home, dir)
+    fs.writeFileSync(path.join(dir, 'patterns.md'), '---\ntags: [x]\n---\n- Lead with the number.')
+    expect(vaultContext(home).patterns).toBe('- Lead with the number.')
+    const rel = await savePatterns(home, '- Lead with the number.\n- One idea per post.')
+    expect(rel).toBe('patterns.md')
+    expect(fs.readFileSync(path.join(dir, 'patterns.md'), 'utf8')).toBe('---\ntags: [x]\n---\n- Lead with the number.\n- One idea per post.\n')
+    expect(fs.readFileSync(path.join(dir, 'analyses', '_previous-patterns.md'), 'utf8')).toContain('- Lead with the number.')
+    fs.rmSync(path.join(dir, 'patterns.md'))
+    await savePatterns(home, '- First.')
+    expect(fs.readFileSync(path.join(dir, 'patterns.md'), 'utf8')).toBe('- First.\n')
   })
 })
 

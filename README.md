@@ -100,9 +100,10 @@ Point Crier at a folder of Markdown notes, such as a folder in your Obsidian vau
 npx -y crier-mcp vault "/path/to/vault/Crier"
 ```
 
-- **Read:** before every reply, post or AI polish, the daemon puts `voice.md` (who you are and how you write; it replaces `~/.crier/voice.md`) and `facts.md` (your links, product names, numbers) into the prompt. The AI uses those facts. When a link or fact is missing, it leaves a `[placeholder]` and does not go looking for it.
+- **Read:** before every reply, post or AI polish, the daemon puts `voice.md` (who you are and how you write; it replaces `~/.crier/voice.md`) and `facts.md` (your links, product names, numbers) into the prompt. The AI uses those facts. When a link or fact is missing, it leaves a `[placeholder]` and does not go looking for it. Posts and AI polish also follow `patterns.md` (see below).
 - **Write:** each task that ends up posted becomes one note in `posted/`. The note holds the text, where it was posted, what it replied to, and the AI polish points you used.
-- File names can be changed in `~/.crier/vault.json`. The AI gets no file access: the daemon reads only those two files and writes only to `posted/`. Use `crier-mcp vault` to see the current folder and `crier-mcp vault --off` to stop.
+- **Learn:** on x.com, right-click a post that spread well and choose **Crier: learn from this post**, or paste its link into **Learn from a post** in the side panel. Your local AI takes it apart (hook, structure, length, tone, why it spread, reusable patterns) into a note in `analyses/`, then merges what it learned into `patterns.md`, keeping what is already there and marking conflicts. The previous `patterns.md` is kept as `analyses/_previous-patterns.md`. The AI only analyzes; it never replies or posts.
+- File names can be changed in `~/.crier/vault.json` (`voice`, `facts`, `posted`, `analyses`, `patterns`). The AI gets no file access: the daemon reads only those files and writes only to `posted/`, `analyses/` and `patterns.md`. Use `crier-mcp vault` to see the current folder and `crier-mcp vault --off` to stop.
 
 ## Write a post in X's compose box
 

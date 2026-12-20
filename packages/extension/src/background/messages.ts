@@ -6,6 +6,7 @@ import type { DaemonConnection } from '../connection/client'
 import type { Binding, Bindings } from './bindings'
 import type { Snapshot } from './snapshot'
 import type { createPanelCompose } from './panelCompose'
+import type { createAnalyzer } from './analyzer'
 
 export type Msg =
   | { type: 'tasks:get' }
@@ -27,6 +28,8 @@ export type Msg =
   | { type: 'compose:draft'; notes: string; images: string[] }
   /** Side panel: open X's composer and fill it with this post. */
   | { type: 'compose:open'; text: string; images: { name: string; type: string; data: string }[] }
+  /** Side panel: take apart the X post at this link into the notes folder. */
+  | { type: 'analyze:link'; url: string }
 
 export interface Sender {
   tab?: { id?: number }
@@ -46,6 +49,7 @@ export interface HandlerDeps {
   /** Origin of the extension's own pages, e.g. `chrome-extension://<id>/`. */
   extensionOrigin: string
   compose: Pick<ReturnType<typeof createPanelCompose>, 'draft' | 'open'>
+  analyze: Pick<ReturnType<typeof createAnalyzer>, 'fromLink'>
   /** Replace `from` with `to` in that tab's reply box if it still holds exactly `from`; true when replaced. */
   refill(tabId: number, from: string, to: string): Promise<boolean>
 }
@@ -54,7 +58,7 @@ type Result = { ok: true } | { ok: false; error: string }
 
 const EXTENSION_PAGE_ONLY = new Set<Msg['type']>([
   'tasks:get', 'tasks:refresh', 'task:open', 'task:reject', 'task:edit', 'task:link', 'task:done', 'conn:pair', 'conn:unpair',
-  'compose:draft', 'compose:open',
+  'compose:draft', 'compose:open', 'analyze:link',
 ])
 
 const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -209,6 +213,8 @@ export function createMessageHandler(d: HandlerDeps) {
         return d.compose.draft({ notes: msg.notes, images: msg.images })
       case 'compose:open':
         return d.compose.open({ text: msg.text, images: msg.images })
+      case 'analyze:link':
+        return d.analyze.fromLink(msg.url)
     }
   }, { openTask })
 }

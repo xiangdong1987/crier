@@ -25,7 +25,7 @@ const USAGE = `Usage: crier-mcp [command]
   status        Show daemon and extension status
   setup         Install Crier for this user: register it with your AI clients and start it at login (macOS)
   uninstall     Undo setup (your task history is kept)
-  vault [dir]   Show, or set, the notes folder the AI reads (voice.md, facts.md) and fills (posted/)
+  vault [dir]   Show, or set, the notes folder the AI reads (voice.md, facts.md, patterns.md) and fills (posted/, analyses/)
   vault --off   Stop using a notes folder
 `
 
@@ -35,7 +35,7 @@ function vault(arg: string | undefined) {
   if (arg !== undefined) setVault(home, arg)
   const v = readVault(home)
   process.stdout.write(v
-    ? `Notes folder: ${v.dir}\n  voice: ${v.voice}\n  facts: ${v.facts}\n  posted notes: ${v.posted}/\n(edit ${path.join(home, 'vault.json')} to rename these)\n`
+    ? `Notes folder: ${v.dir}\n  voice: ${v.voice}\n  facts: ${v.facts}\n  posted notes: ${v.posted}/\n  post analyses: ${v.analyses}/\n  posting patterns: ${v.patterns}\n(edit ${path.join(home, 'vault.json')} to rename these)\n`
     : 'No notes folder. Set one with: crier-mcp vault <folder>\n')
 }
 

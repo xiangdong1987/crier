@@ -32,10 +32,11 @@ afterEach(async () => {
 })
 
 async function start(extra: { basePort?: number; heartbeatMs?: number; authTimeoutMs?: number; generate?: (p: string) => Promise<string>
-  generatePost?: (i: { prompt: string; images: PostImage[] }) => Promise<string> } = {}) {
+  generatePost?: (i: { prompt: string; images: PostImage[] }) => Promise<string>; analyze?: (p: string) => Promise<string> } = {}) {
   daemon = await startDaemon({
     home, basePort: extra.basePort ?? basePort(), now: () => new Date(clock),
     heartbeatMs: extra.heartbeatMs ?? 60_000, authTimeoutMs: extra.authTimeoutMs, generate: extra.generate, generatePost: extra.generatePost,
+    analyze: extra.analyze,
   })
   return daemon
 }
@@ -99,7 +100,7 @@ async function pairExt(): Promise<string> {
 async function helloExt(key: string) {
   const e = await ext()
   e.send({ type: 'hello', key })
-  expect(await e.next()).toEqual({ type: 'welcome', protocolVersion: PROTOCOL_VERSION, features: ['draft_post', 'mark_done'] })
+  expect(await e.next()).toEqual({ type: 'welcome', protocolVersion: PROTOCOL_VERSION, features: ['draft_post', 'mark_done', 'analyze_post'] })
   const snap = await e.next()
   expect(snap.type).toBe('snapshot')
   return { e, snap }
@@ -258,8 +259,11 @@ describe('task flow', () => {
       e.send({ type: 'posted', id, url: 'https://x.com/me/status/7' })
       expect(await e.next('ack')).toEqual({ type: 'ack', id, status: 'posted' })
       const dir = path.join(vault, 'posted')
-      await vi.waitFor(() => expect(fs.readdirSync(dir)).toHaveLength(1))
-      const md = fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]), 'utf8')
+      // The note file appears before its text is written: wait for the whole note.
+      const note = () => { const [f] = fs.existsSync(dir) ? fs.readdirSync(dir) : []; return f ? fs.readFileSync(path.join(dir, f), 'utf8') : '' }
+      await vi.waitFor(() => expect(note()).toContain('- shorter'))
+      expect(fs.readdirSync(dir)).toHaveLength(1)
+      const md = note()
       expect(md).toContain('polished hello')
       expect(md).toContain('url: https://x.com/me/status/7')
       expect(md).toContain('- shorter')
@@ -682,7 +686,7 @@ describe('posts composed in X', () => {
     const key = await pairExt()
     const e = await ext()
     e.send({ type: 'hello', key })
-    expect(await e.next('welcome')).toMatchObject({ features: ['draft_post', 'mark_done'] })
+    expect(await e.next('welcome')).toMatchObject({ features: ['draft_post', 'mark_done', 'analyze_post'] })
   })
 
   it('draft_post with images drafts and answers draft_done', async () => {
@@ -848,5 +852,68 @@ describe('auto pairing over HTTP', () => {
     const key = await pairExt()
     await helloExt(key)
     expect((await ask({ Origin: CRIER })).status).toBe(409)
+  })
+})
+
+describe('analyze_post', () => {
+  const REQ = { type: 'analyze_post', channel: 'x', sourceUrl: 'https://x.com/SpaceX/status/2134363928826159404', author: 'SpaceX',
+    text: 'Starship moving to the pad for Flight 16', stats: '479 replies, 14143 likes' }
+  let vault: string
+  beforeEach(() => { vault = fs.mkdtempSync(path.join(os.tmpdir(), 'crier-vault-')) })
+  afterEach(() => fs.rmSync(vault, { recursive: true, force: true }))
+
+  async function ready(analyze: (p: string) => Promise<string>) {
+    await start({ analyze })
+    const key = await pairExt()
+    const { e } = await helloExt(key)
+    return e
+  }
+
+  it('saves an analysis note, merges the patterns file, and names the note', async () => {
+    setVault(home, vault)
+    fs.writeFileSync(path.join(vault, 'voice.md'), 'I build indie tools.')
+    fs.writeFileSync(path.join(vault, 'patterns.md'), '- Lead with a number.')
+    const prompts: string[] = []
+    const e = await ready(async (p) => { prompts.push(p); return prompts.length === 1 ? '## Hook\nNames the flight.' : '- Lead with a number.\n- Name the milestone.' })
+    e.send({ ...REQ, id: 'a1' })
+    expect(await e.next('draft_accepted')).toEqual({ type: 'draft_accepted', id: 'a1' })
+    const done = await e.next('draft_done')
+    expect(done).toEqual({ type: 'draft_done', id: 'a1', ok: true, note: path.join('analyses', '2026-12-16-spacex-26159404.md') })
+    expect(prompts[0]).toContain('479 replies, 14143 likes')
+    expect(prompts[0]).toContain('I build indie tools.')
+    expect(prompts[1]).toContain('<patterns>\n- Lead with a number.\n</patterns>')
+    expect(prompts[1]).toContain('## Hook\nNames the flight.')
+    expect(fs.readFileSync(path.join(vault, done.note), 'utf8')).toContain('Names the flight.')
+    expect(fs.readFileSync(path.join(vault, 'patterns.md'), 'utf8')).toBe('- Lead with a number.\n- Name the milestone.\n')
+    const a = await agent()
+    expect((await call(a, 'list', {})).result).toEqual([])
+  })
+
+  it('refuses without a notes folder', async () => {
+    const e = await ready(async () => 'x')
+    e.send({ ...REQ, id: 'a1' })
+    expect(await e.next('error')).toMatchObject({ code: 'bad_request', message: expect.stringMatching(/crier-mcp vault/) })
+  })
+
+  it('keeps the note when the merge fails, and says so', async () => {
+    setVault(home, vault)
+    let n = 0
+    const e = await ready(async () => { if (++n === 2) throw new Error('timed out'); return '## Hook' })
+    e.send({ ...REQ, id: 'a1' })
+    await e.next('draft_accepted')
+    const done = await e.next('draft_done')
+    expect(done).toMatchObject({ id: 'a1', ok: false, note: path.join('analyses', '2026-12-16-spacex-26159404.md') })
+    expect(done.error).toMatch(/patterns file was not updated: timed out/)
+    expect(fs.existsSync(path.join(vault, done.note))).toBe(true)
+    expect(fs.existsSync(path.join(vault, 'patterns.md'))).toBe(false)
+  })
+
+  it('refuses a second analysis of the same post while one runs', async () => {
+    setVault(home, vault)
+    const e = await ready(() => new Promise<string>(() => {}))
+    e.send({ ...REQ, id: 'a1' })
+    await e.next('draft_accepted')
+    e.send({ ...REQ, id: 'a2' })
+    expect(await e.next('error')).toMatchObject({ message: 'already analyzing this post' })
   })
 })

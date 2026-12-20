@@ -6,6 +6,8 @@ export interface ReplyTarget {
   sourceUrl: string; author: string; text: string
   /** X's "Translated from …" label when it showed the reader a translation. */
   translatedFrom?: string
+  /** The counts X shows under the post, when read for an analysis. */
+  stats?: string
 }
 
 export interface ReplyMenuDeps {

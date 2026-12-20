@@ -50,6 +50,8 @@ export interface DaemonConnection {
   fetchImage(id: string, index: number): Promise<ImageResult>
   /** Ask the daemon to draft a reply with the local AI; resolves once accepted. The result arrives via onDraftDone. */
   draftReply(req: { id: string; sourceUrl: string; author: string; text: string; translatedFrom?: string }): Promise<{ ok: true } | { ok: false; error: string }>
+  /** Ask the daemon to take a post apart into the notes folder; resolves once accepted. The result arrives via onDraftDone. */
+  analyzePost(req: { id: string; sourceUrl: string; author: string; text: string; stats?: string; translatedFrom?: string }): Promise<{ ok: true } | { ok: false; error: string }>
   /** Ask the daemon to draft a post (base64 JPEG images, at most MAX_POST_IMAGES); resolves once accepted. The result arrives via onDraftDone. */
   draftPost(req: { id: string; notes: string; images: string[] }): Promise<{ ok: true } | { ok: false; error: string }>
   /** Whether the connected daemon announced `feature` in its welcome; false while not connected. */
@@ -422,6 +424,15 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
     }, (error) => ({ ok: false, error }))
   }
 
+  function analyzePost(req: { id: string; sourceUrl: string; author: string; text: string; stats?: string; translatedFrom?: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+    return exchange<{ ok: true } | { ok: false; error: string }>({ type: 'analyze_post', channel: 'x', ...req }, (m, finish) => {
+      if (m.type === 'draft_accepted') finish({ ok: true })
+      else if (m.type === 'error') finish({ ok: false, error: m.message })
+      else return 'bad'
+      return 'done'
+    }, (error) => ({ ok: false, error }))
+  }
+
   function draftPost(req: { id: string; notes: string; images: string[] }): Promise<{ ok: true } | { ok: false; error: string }> {
     const images: ExtToDaemon[] = req.images.map((data, index) => ({ type: 'draft_post_image', id: req.id, index, mediaType: 'image/jpeg', data }))
     return exchange<{ ok: true } | { ok: false; error: string }>({ type: 'draft_post', id: req.id, channel: 'x', notes: req.notes, imageCount: req.images.length }, (m, finish) => {
@@ -441,6 +452,7 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
     send,
     fetchImage,
     draftReply,
+    analyzePost,
     draftPost,
     supports: (feature) => st === 'connected' && features.has(feature),
     onDraftDone(fn) {
