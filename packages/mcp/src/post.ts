@@ -19,6 +19,7 @@ export function buildPostPrompt(voice: string | null, notes: string, imageCount:
     '',
     'How to write:',
     voice?.trim() || DEFAULT_VOICE,
+    'Write in the language of the notes unless the notes ask for another, whatever the notes above say about language.',
     'Usually stay under 600 characters; go longer only when the notes need it. No hashtags unless the notes ask for them.',
     ...(imageCount > 0
       ? [`There are ${imageCount} attached image(s); they will be posted with the text. Use what they show and refer to them naturally.`]
