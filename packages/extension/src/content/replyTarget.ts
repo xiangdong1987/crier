@@ -23,12 +23,31 @@ export function readPost(article: Element): ReplyTarget | null {
   const link = links.find((a) => a.querySelector('time')) ?? links[0]
   const m = link ? statusOf(link) : null
   if (!m) return null
+  const marked = [...article.querySelectorAll(TEXT_SELECTOR)].find(own)
   // A post X translated for the reader has no lang: fall back to dir="auto" text that is not a link (the name is).
-  const textEl = [...article.querySelectorAll(TEXT_SELECTOR)].find(own)
+  const textEl = marked
     ?? [...article.querySelectorAll('[dir="auto"]')].find((el) => own(el) && !el.closest('a[href]') && el.textContent?.trim())
   const text = textEl?.textContent?.trim() ?? ''
-  if (!text) return null
-  return { sourceUrl: `https://x.com/${m[1]}/status/${m[2]}`, author: m[1], text: text.slice(0, 5000) }
+  if (!textEl || !text) return null
+  const post: ReplyTarget = { sourceUrl: `https://x.com/${m[1]}/status/${m[2]}`, author: m[1], text: text.slice(0, 5000) }
+  const label = marked ? undefined : translatedLabel(article, textEl)
+  return label ? { ...post, translatedFrom: label } : post
+}
+
+/**
+ * X's "Translated from …" label above a post it translated for the reader: the text beside the
+ * "Show original" button, a plain button (no aria-label or test id) that comes before the post text.
+ */
+function translatedLabel(article: Element, body: Element): string | undefined {
+  for (const b of article.querySelectorAll('button')) {
+    if (b.closest(X_SELECTORS.article) !== article || b.closest('a[href]')) continue
+    if (b.hasAttribute('aria-label') || b.hasAttribute('data-testid')) continue
+    if (!(b.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING)) continue
+    const label = [...(b.parentElement?.children ?? [])]
+      .filter((c) => c !== b && c.tagName === 'SPAN').map((c) => c.textContent?.trim() ?? '').filter(Boolean).join(' ')
+    if (label) return label.slice(0, 100)
+  }
+  return undefined
 }
 
 /** Remembers the article under the last right-click; the returned function reads its post (null if none). */

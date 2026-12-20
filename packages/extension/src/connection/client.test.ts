@@ -389,6 +389,8 @@ describe('daemon connection', () => {
     expect(await s.conn.draftReply({ id: 'r1', ...req })).toEqual({ ok: true })
     expect(daemon.received.at(-1)).toEqual({ type: 'draft_reply', channel: 'x', id: 'r1', ...req })
     expect(await s.conn.draftReply({ id: 'busy', ...req })).toEqual({ ok: false, error: 'already drafting a reply to this post' })
+    await s.conn.draftReply({ id: 'r2', ...req, translatedFrom: '翻译自 日语' })
+    expect(daemon.received.at(-1)).toMatchObject({ type: 'draft_reply', id: 'r2', translatedFrom: '翻译自 日语' })
   })
 
   it('supports() reflects welcome.features, false offline, and resets on reconnect', async () => {

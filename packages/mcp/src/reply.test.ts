@@ -29,6 +29,15 @@ describe('buildPrompt', () => {
     expect(p.indexOf('Reply in the same language as the post')).toBeGreaterThan(p.indexOf('Write in English'))
   })
 
+  it('replies in the original language when X translated the post for the reader', () => {
+    const post = { author: 'a', text: '星舰正前往发射台', sourceUrl: 'https://x.com/a/status/1', translatedFrom: 'Translated from English' }
+    const p = buildPrompt(null, post)
+    expect(p).toContain('X translated this post for the reader (its label: "Translated from English")')
+    expect(p).toMatch(/Reply in the post's original language, not in the language of the translation below/)
+    expect(p).not.toMatch(/Reply in the same language as the post/)
+    expect(buildPrompt(null, { ...post, translatedFrom: undefined })).not.toContain('X translated this post')
+  })
+
   it('carries the facts and forbids guessing links', () => {
     const post = { author: 'a', text: 't', sourceUrl: 'https://x.com/a/status/1' }
     const p = buildPrompt(null, post, 'Game: https://example.com/town')

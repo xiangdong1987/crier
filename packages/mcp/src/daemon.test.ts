@@ -594,6 +594,16 @@ describe('right-click replies', () => {
     })
   })
 
+  it('tells the AI when X showed the reader a translation', async () => {
+    const g = manual()
+    const e = await ready(g.generate)
+    e.send({ ...REQ, id: 'r1', translatedFrom: 'Translated from Japanese' })
+    await vi.waitFor(() => expect(g.pending).toHaveLength(1))
+    expect(g.prompts[0]).toContain('(its label: "Translated from Japanese")')
+    g.pending[0].resolve('ok')
+    await e.next('draft_done')
+  })
+
   it('drafts with the vault voice and facts', async () => {
     const g = manual()
     const e = await ready(g.generate)
