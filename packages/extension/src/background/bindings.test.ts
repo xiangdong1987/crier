@@ -48,4 +48,13 @@ describe('bindings', () => {
     await b.bindTab(7, 't1', 2)
     expect((await b.claimTab(7, 3))?.filled).toBeUndefined()
   })
+
+  it('tabsFor lists the live tabs bound to a task', async () => {
+    const b = createBindings(memoryArea())
+    await b.bindTab(1, 'a', 0)
+    await b.bindTab(2, 'b', 0)
+    await b.bindTab(3, 'a', 0)
+    expect(await b.tabsFor('a', 1000)).toEqual([1, 3])
+    expect(await b.tabsFor('a', BIND_WINDOW_MS + 1)).toEqual([])
+  })
 })

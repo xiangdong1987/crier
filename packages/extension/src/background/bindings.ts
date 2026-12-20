@@ -43,6 +43,11 @@ export function createBindings(area: StorageArea) {
       m[String(tabId)] = { ...b, filled: true, startUrl, baseline }
       await area.set({ [KEY]: m })
     },
+    /** Tabs bound to that task whose window has not run out. */
+    async tabsFor(taskId: string, now: number): Promise<number[]> {
+      const m = await read()
+      return Object.entries(m).filter(([, b]) => b.taskId === taskId && now <= b.deadline).map(([id]) => Number(id))
+    },
     async unbindTab(tabId: number): Promise<void> {
       const m = await read()
       if (!(String(tabId) in m)) return

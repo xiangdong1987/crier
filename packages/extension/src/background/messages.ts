@@ -46,6 +46,8 @@ export interface HandlerDeps {
   /** Origin of the extension's own pages, e.g. `chrome-extension://<id>/`. */
   extensionOrigin: string
   compose: Pick<ReturnType<typeof createPanelCompose>, 'draft' | 'open'>
+  /** Replace `from` with `to` in that tab's reply box if it still holds exactly `from`; true when replaced. */
+  refill(tabId: number, from: string, to: string): Promise<boolean>
 }
 
 type Result = { ok: true } | { ok: false; error: string }
@@ -135,10 +137,19 @@ export function createMessageHandler(d: HandlerDeps) {
         return openTask(msg.taskId)
       case 'task:reject':
         return withSource((s) => s.reject(msg.taskId, msg.reason))
-      case 'task:edit':
-        return withSource((s) => msg.points
+      case 'task:edit': {
+        const before = await findTask(msg.taskId)
+        const r = await withSource((s) => msg.points
           ? s.editText(msg.taskId, msg.body, msg.title, msg.points)
           : s.editText(msg.taskId, msg.body, msg.title))
+        // An opened task's page may still show the old draft: swap it in place, unless the human changed the box.
+        if (r.ok && before?.status === 'opened' && before.body !== msg.body) {
+          for (const tabId of await d.bindings.tabsFor(msg.taskId, d.now())) {
+            await d.refill(tabId, before.body, msg.body).catch(() => false)
+          }
+        }
+        return r
+      }
       case 'task:link': {
         const task = await findTask(msg.taskId)
         if (!task || task.status !== 'opened') return { ok: false, error: 'Only an opened task can take a link' }

@@ -122,3 +122,13 @@ export function waitForComposer(doc: Document, timeoutMs: number): Promise<Compo
     tick()
   })
 }
+
+/**
+ * After a saved edit: put the new draft into the box (textarea or contenteditable) that still holds exactly
+ * the old draft. False when no box does, e.g. the human already changed it, so their text is never overwritten.
+ */
+export function refillBox(doc: Document, oldText: string, newText: string): boolean {
+  const boxes = [...doc.querySelectorAll<HTMLElement>('textarea, [contenteditable="true"]')]
+  const box = boxes.find((b) => oldText.trim() !== '' && boxStillHasNotes(b, oldText))
+  return box ? fillComposer(box, newText) : false
+}

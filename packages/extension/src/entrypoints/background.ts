@@ -140,6 +140,8 @@ export default defineBackground(() => {
     now: () => Date.now(),
     extensionOrigin: browser.runtime.getURL('/' as never),
     compose: panelCompose,
+    refill: async (tabId, from, to) =>
+      (await browser.tabs.sendMessage(tabId, { type: 'crier:refill', from, to }).catch(() => false)) === true,
   })
 
   const toast = async (tabId: number, text: string, kind?: 'busy' | 'ok') => {

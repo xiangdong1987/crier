@@ -1,6 +1,7 @@
 export const en = {
   // Compose page toasts and notifications
   filled: 'Crier filled this in. Check it, then press send yourself.',
+  synced: 'Crier updated this with your saved draft. Check it, then press send yourself.',
   missingTitle: 'Title is missing, please fill it in.',
   copied: 'Text copied, please paste it.',
   xhsUploading: 'Uploading {n} image(s)…',
