@@ -47,6 +47,18 @@ describe('trackContextTarget', () => {
     expect(read()).toBeNull()
   })
 
+  it('reads a post X auto-translated (text without lang, name in a link)', () => {
+    document.body.innerHTML = `
+      <article id="tr">
+        <a href="/motty"><div dir="auto">Motty@indie</div></a>
+        <div><div dir="auto"><span>Indie dev is too fun to play other games.</span></div></div>
+        <button type="button">Show original</button>
+        <a href="/motty/status/444"><time>3:41</time></a>
+      </article>`
+    rightClick(document.querySelector('#tr span')!)
+    expect(read()).toEqual({ sourceUrl: 'https://x.com/motty/status/444', author: 'motty', text: 'Indie dev is too fun to play other games.' })
+  })
+
   it('returns null before any right-click', () => {
     expect(read()).toBeNull()
   })

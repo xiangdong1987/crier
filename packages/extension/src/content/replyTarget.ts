@@ -23,7 +23,9 @@ export function readPost(article: Element): ReplyTarget | null {
   const link = links.find((a) => a.querySelector('time')) ?? links[0]
   const m = link ? statusOf(link) : null
   if (!m) return null
+  // A post X translated for the reader has no lang: fall back to dir="auto" text that is not a link (the name is).
   const textEl = [...article.querySelectorAll(TEXT_SELECTOR)].find(own)
+    ?? [...article.querySelectorAll('[dir="auto"]')].find((el) => own(el) && !el.closest('a[href]') && el.textContent?.trim())
   const text = textEl?.textContent?.trim() ?? ''
   if (!text) return null
   return { sourceUrl: `https://x.com/${m[1]}/status/${m[2]}`, author: m[1], text: text.slice(0, 5000) }
