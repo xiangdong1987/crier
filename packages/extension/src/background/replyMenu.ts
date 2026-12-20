@@ -2,7 +2,11 @@ import { t } from '../i18n'
 import type { DraftDone } from '../connection/client'
 import type { ToastKind } from '../content/toast'
 
-export interface ReplyTarget { sourceUrl: string; author: string; text: string }
+export interface ReplyTarget {
+  sourceUrl: string; author: string; text: string
+  /** X's "Translated from …" label when it showed the reader a translation. */
+  translatedFrom?: string
+}
 
 export interface ReplyMenuDeps {
   /** The post under the last right-click in that tab, from its content script; null when there is none. */

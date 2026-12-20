@@ -47,16 +47,30 @@ describe('trackContextTarget', () => {
     expect(read()).toBeNull()
   })
 
-  it('reads a post X auto-translated (text without lang, name in a link)', () => {
+  it('reads a post X auto-translated: text without lang, name in a link, and the "translated from" label', () => {
     document.body.innerHTML = `
       <article id="tr">
         <a href="/motty"><div dir="auto">Motty@indie</div></a>
-        <div><div dir="auto"><span>Indie dev is too fun to play other games.</span></div></div>
-        <button type="button">Show original</button>
         <a href="/motty/status/444"><time>3:41</time></a>
+        <button aria-label="More" type="button"><span>…</span></button>
+        <div><span></span><span>翻译自 日语</span><button type="button"><span>显示原文</span></button></div>
+        <div><div dir="auto"><span>Indie dev is too fun to play other games.</span></div></div>
+        <div><button type="button"><span>显示更多</span></button></div>
       </article>`
-    rightClick(document.querySelector('#tr span')!)
-    expect(read()).toEqual({ sourceUrl: 'https://x.com/motty/status/444', author: 'motty', text: 'Indie dev is too fun to play other games.' })
+    rightClick(document.querySelector('#tr div[dir] span')!)
+    expect(read()).toEqual({ sourceUrl: 'https://x.com/motty/status/444', author: 'motty',
+      text: 'Indie dev is too fun to play other games.', translatedFrom: '翻译自 日语' })
+  })
+
+  it('sends no label for a post shown in its own language', () => {
+    document.body.innerHTML = `
+      <article id="orig">
+        <a href="/motty/status/444"><time>3:41</time></a>
+        <div><span></span><span>Translated from Japanese</span><button type="button">Show translation</button></div>
+        <div lang="ja" dir="auto">インディー開発</div>
+      </article>`
+    rightClick(document.querySelector('#orig [lang]')!)
+    expect(read()).toEqual({ sourceUrl: 'https://x.com/motty/status/444', author: 'motty', text: 'インディー開発' })
   })
 
   it('returns null before any right-click', () => {

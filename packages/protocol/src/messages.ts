@@ -26,7 +26,9 @@ export type ExtToDaemon =
   /** Ask for image `index` of a task; answered with image_chunk messages. */
   | { type: 'image'; id: string; index: number }
   /** Ask the local AI to draft a reply to a post the human right-clicked; `id` is the request id. */
-  | { type: 'draft_reply'; id: string; channel: 'x'; sourceUrl: string; author: string; text: string }
+  | { type: 'draft_reply'; id: string; channel: 'x'; sourceUrl: string; author: string; text: string
+      /** X's own label when it showed the reader a translation (e.g. "Translated from Japanese"); older daemons ignore it. */
+      translatedFrom?: string }
   /** One screenshot for a draft_post, sent before it; `index` < MAX_POST_IMAGES. */
   | { type: 'draft_post_image'; id: string; index: number; mediaType: 'image/jpeg'; data: string }
   /** Ask the local AI to write a post from the human's notes and the `imageCount` images already sent under `id`. */
@@ -57,7 +59,7 @@ export const ExtToDaemonSchema: z.ZodType<ExtToDaemon> = z.discriminatedUnion('t
   z.object({ type: z.literal('image'), id: z.string(), index: z.number().int().min(0).max(MAX_IMAGES - 1) }),
   z.object({
     type: z.literal('draft_reply'), id: z.string().min(1).max(64), channel: z.literal('x'), sourceUrl: httpUrl,
-    author: z.string().max(100), text: z.string().trim().min(1).max(5000),
+    author: z.string().max(100), text: z.string().trim().min(1).max(5000), translatedFrom: z.string().max(100).optional(),
   }),
   z.object({
     type: z.literal('draft_post_image'), id: z.string().min(1).max(64), index: z.number().int().min(0).max(MAX_POST_IMAGES - 1),

@@ -39,6 +39,8 @@ describe('message schemas', () => {
     expect(ExtToDaemonSchema.safeParse({ ...ok, channel: 'reddit' }).success).toBe(false)
     expect(ExtToDaemonSchema.safeParse({ ...ok, text: '   ' }).success).toBe(false)
     expect(ExtToDaemonSchema.safeParse({ ...ok, text: 'a'.repeat(5001) }).success).toBe(false)
+    expect(ExtToDaemonSchema.safeParse({ ...ok, translatedFrom: '翻译自 日语' }).success).toBe(true)
+    expect(ExtToDaemonSchema.safeParse({ ...ok, translatedFrom: 'a'.repeat(101) }).success).toBe(false)
   })
   it('rejects bad image messages', () => {
     expect(ExtToDaemonSchema.safeParse({ type: 'image', id: '1', index: -1 }).success).toBe(false)

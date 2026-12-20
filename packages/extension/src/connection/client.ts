@@ -49,7 +49,7 @@ export interface DaemonConnection {
   send(msg: ExtToDaemon): Promise<SendResult>
   fetchImage(id: string, index: number): Promise<ImageResult>
   /** Ask the daemon to draft a reply with the local AI; resolves once accepted. The result arrives via onDraftDone. */
-  draftReply(req: { id: string; sourceUrl: string; author: string; text: string }): Promise<{ ok: true } | { ok: false; error: string }>
+  draftReply(req: { id: string; sourceUrl: string; author: string; text: string; translatedFrom?: string }): Promise<{ ok: true } | { ok: false; error: string }>
   /** Ask the daemon to draft a post (base64 JPEG images, at most MAX_POST_IMAGES); resolves once accepted. The result arrives via onDraftDone. */
   draftPost(req: { id: string; notes: string; images: string[] }): Promise<{ ok: true } | { ok: false; error: string }>
   /** Whether the connected daemon announced `feature` in its welcome; false while not connected. */
@@ -413,7 +413,7 @@ export function createDaemonConnection(d: ConnectionDeps): DaemonConnection {
     }, (error) => ({ ok: false, error }))
   }
 
-  function draftReply(req: { id: string; sourceUrl: string; author: string; text: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+  function draftReply(req: { id: string; sourceUrl: string; author: string; text: string; translatedFrom?: string }): Promise<{ ok: true } | { ok: false; error: string }> {
     return exchange<{ ok: true } | { ok: false; error: string }>({ type: 'draft_reply', channel: 'x', ...req }, (m, finish) => {
       if (m.type === 'draft_accepted') finish({ ok: true })
       else if (m.type === 'error') finish({ ok: false, error: m.message })
