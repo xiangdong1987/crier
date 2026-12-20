@@ -22,6 +22,13 @@ describe('replyCommand', () => {
 })
 
 describe('buildPrompt', () => {
+  it('always replies in the language of the post, even when the voice names another language', () => {
+    const post = { author: 'a', text: '中文帖子', sourceUrl: 'https://x.com/a/status/1' }
+    const p = buildPrompt('Write in English, short sentences.', post)
+    expect(p).toMatch(/Reply in the same language as the post/)
+    expect(p.indexOf('Reply in the same language as the post')).toBeGreaterThan(p.indexOf('Write in English'))
+  })
+
   it('carries the facts and forbids guessing links', () => {
     const post = { author: 'a', text: 't', sourceUrl: 'https://x.com/a/status/1' }
     const p = buildPrompt(null, post, 'Game: https://example.com/town')

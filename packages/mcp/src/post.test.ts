@@ -13,6 +13,12 @@ describe('post', () => {
     expect(buildPostPrompt(null, 'n', 0)).not.toMatch(/image\(s\)/)
   })
 
+  it('writes in the language of the notes unless the notes ask for another', () => {
+    const p = buildPostPrompt('Write in English.', '中文笔记', 0)
+    expect(p).toMatch(/Write in the language of the notes unless the notes ask for another/)
+    expect(p.indexOf('Write in the language of the notes unless')).toBeGreaterThan(p.indexOf('Write in English.'))
+  })
+
   it('carries the facts and forbids guessing links', () => {
     const p = buildPostPrompt(null, 'n', 0, 'Game: https://example.com/town')
     expect(p).toContain('<facts>\nGame: https://example.com/town\n</facts>')
