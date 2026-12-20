@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { afterEach, beforeEach } from 'vitest'
-import { boxStillHasNotes, fillComposer, findComposer, fitImage, readComposer, waitForComposer } from './composer'
+import { boxStillHasNotes, fillComposer, refillBox, findComposer, fitImage, readComposer, waitForComposer } from './composer'
 
 const loc = (pathname: string) => ({ pathname }) as Location
 
@@ -170,5 +170,23 @@ describe('waitForComposer', () => {
     const p = waitForComposer(docAt(), 1000)
     await vi.advanceTimersByTimeAsync(1500)
     expect(await p).toBeNull()
+  })
+})
+
+describe('refillBox', () => {
+  it('replaces the box that still holds the old draft', () => {
+    document.body.innerHTML = '<textarea id="other">something else</textarea><article><textarea id="r"></textarea></article>'
+    const r = document.querySelector<HTMLTextAreaElement>('#r')!
+    r.value = 'old draft'
+    expect(refillBox(document, 'old draft', 'new draft')).toBe(true)
+    expect(r.value).toBe('new draft')
+    expect(document.querySelector<HTMLTextAreaElement>('#other')!.value).toBe('something else')
+  })
+  it('leaves a box the human already changed', () => {
+    document.body.innerHTML = '<textarea id="r"></textarea>'
+    const r = document.querySelector<HTMLTextAreaElement>('#r')!
+    r.value = 'old draft, edited by hand'
+    expect(refillBox(document, 'old draft', 'new draft')).toBe(false)
+    expect(r.value).toBe('old draft, edited by hand')
   })
 })

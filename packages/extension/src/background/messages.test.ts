@@ -19,6 +19,7 @@ function setup(source: Partial<TaskSource> = {}, tasks: StoredTask[] = [opened('
     reject: vi.fn(async () => {}), editText: vi.fn(async () => {}), ...source,
   } as unknown as TaskSource
   const refresh = vi.fn(async () => {})
+  const refill = vi.fn(async (_tabId: number, _from: string, _to: string) => true)
   const openTab = vi.fn(async () => 42 as number | undefined)
   const conn = {
     state: vi.fn(() => 'connected' as const),
@@ -35,12 +36,12 @@ function setup(source: Partial<TaskSource> = {}, tasks: StoredTask[] = [opened('
   }
   let now = 1000
   const handle = createMessageHandler({
-    source: src, conn,
+    source: src, conn, refill,
     getSnapshot: async () => ({ tasks }),
     refresh, bindings, openTab, now: () => now, extensionOrigin: EXT_ORIGIN, compose,
   })
   const asPanel = (m: Msg, sender: Sender = { url: `${EXT_ORIGIN}sidepanel.html` }) => handle(m, sender)
-  return { handle: asPanel, raw: handle, compose, src, refresh, openTab, bindings, conn, setNow: (n: number) => { now = n } }
+  return { handle: asPanel, raw: handle, compose, refill, src, refresh, openTab, bindings, conn, setNow: (n: number) => { now = n } }
 }
 
 describe('task:open', () => {
@@ -190,6 +191,31 @@ describe('task:link', () => {
   })
 })
 
+describe('task:edit syncs the open page', () => {
+  it('replaces the old draft in tabs bound to an opened task', async () => {
+    const s = setup({}, [{ ...opened('t1'), body: 'old text' }])
+    await s.bindings.bindTab(7, 't1', 1000)
+    expect(await s.handle({ type: 'task:edit', taskId: 't1', body: 'new text' })).toEqual({ ok: true })
+    expect(s.refill).toHaveBeenCalledWith(7, 'old text', 'new text')
+  })
+  it('leaves pages alone for pending tasks, unchanged text, or failed edits', async () => {
+    const s = setup({ editText: vi.fn(async () => { throw new RejectedError('nope') }) }, [task('p'), { ...opened('o'), body: 'same' }, { ...opened('f'), body: 'x' }])
+    await s.bindings.bindTab(1, 'p', 1000)
+    await s.bindings.bindTab(2, 'o', 1000)
+    await s.bindings.bindTab(3, 'f', 1000)
+    await s.handle({ type: 'task:edit', taskId: 'p', body: 'new' })
+    await s.handle({ type: 'task:edit', taskId: 'o', body: 'same' })
+    await s.handle({ type: 'task:edit', taskId: 'f', body: 'y' })
+    expect(s.refill).not.toHaveBeenCalled()
+  })
+  it('a tab that cannot be reached does not fail the save', async () => {
+    const s = setup({}, [{ ...opened('t1'), body: 'old' }])
+    s.refill.mockRejectedValue(new Error('no content script'))
+    await s.bindings.bindTab(7, 't1', 1000)
+    expect(await s.handle({ type: 'task:edit', taskId: 't1', body: 'new' })).toEqual({ ok: true })
+  })
+})
+
 describe('task:done', () => {
   it('marks an opened task done without a link', async () => {
     const s = setup()
@@ -278,7 +304,7 @@ describe('task:open race', () => {
     const openTab = vi.fn(async () => { await bindings.bindTab(42, 't1', 1000); return 42 as number | undefined })
     const handle = createMessageHandler({
       source: s.src, conn: s.conn, getSnapshot: async () => ({ tasks: list }), refresh,
-      bindings: { ...bindings, bindTab: async () => {} } as typeof bindings, openTab, now: () => 1000, extensionOrigin: EXT_ORIGIN, compose: s.compose,
+      bindings: { ...bindings, bindTab: async () => {} } as typeof bindings, openTab, now: () => 1000, extensionOrigin: EXT_ORIGIN, compose: s.compose, refill: s.refill,
     })
     // wrap openTab to claim immediately once it is called
     let claimed: unknown
