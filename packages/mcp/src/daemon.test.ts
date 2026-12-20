@@ -259,8 +259,11 @@ describe('task flow', () => {
       e.send({ type: 'posted', id, url: 'https://x.com/me/status/7' })
       expect(await e.next('ack')).toEqual({ type: 'ack', id, status: 'posted' })
       const dir = path.join(vault, 'posted')
-      await vi.waitFor(() => expect(fs.readdirSync(dir)).toHaveLength(1))
-      const md = fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]), 'utf8')
+      // The note file appears before its text is written: wait for the whole note.
+      const note = () => { const [f] = fs.existsSync(dir) ? fs.readdirSync(dir) : []; return f ? fs.readFileSync(path.join(dir, f), 'utf8') : '' }
+      await vi.waitFor(() => expect(note()).toContain('- shorter'))
+      expect(fs.readdirSync(dir)).toHaveLength(1)
+      const md = note()
       expect(md).toContain('polished hello')
       expect(md).toContain('url: https://x.com/me/status/7')
       expect(md).toContain('- shorter')
