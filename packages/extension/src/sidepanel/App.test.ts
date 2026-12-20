@@ -322,4 +322,16 @@ describe('side panel', () => {
     await w.find('[data-testid="close"]').trigger('click')
     expect(w.find('[data-testid="compose-dialog"]').exists()).toBe(false)
   })
+
+  it('the learn button opens the analyze dialog once set up', async () => {
+    reply([], { state: 'unpaired' })
+    const hidden = await mountApp()
+    expect(hidden.find('[data-testid="open-analyze"]').exists()).toBe(false)
+    reply([task()])
+    const w = await mountApp()
+    await w.find('[data-testid="open-analyze"]').trigger('click')
+    expect(w.find('[data-testid="analyze-dialog"]').exists()).toBe(true)
+    await w.find('[data-testid="close"]').trigger('click')
+    expect(w.find('[data-testid="analyze-dialog"]').exists()).toBe(false)
+  })
 })

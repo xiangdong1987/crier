@@ -84,6 +84,10 @@ class FakeWS implements WebSocketLike {
         return
       case 'draft_post_image':
         return
+      case 'analyze_post':
+        if (!daemon.replies) return
+        this.push({ type: 'draft_accepted', id: m.id })
+        return
       case 'draft_post':
         if (!daemon.replies) return
         if (m.id === 'busy') { this.push({ type: 'error', code: 'bad_request', message: 'already drafting a post' }); return }
@@ -381,6 +385,13 @@ describe('daemon connection', () => {
     await flush()
     daemon.live[0].push({ type: 'image_chunk', id: 'a', index: 0, seq: 0, last: true, mime: 'image/png', data: 'AA==' })
     expect(await p).toEqual({ ok: false, error: 'disconnected' })
+  })
+
+  it('analyzePost sends analyze_post and resolves on draft_accepted', async () => {
+    const s = await connected()
+    const req = { sourceUrl: 'https://x.com/b/status/1', author: 'b', text: 't', stats: '9 likes' }
+    expect(await s.conn.analyzePost({ id: 'a1', ...req })).toEqual({ ok: true })
+    expect(daemon.received.at(-1)).toEqual({ type: 'analyze_post', channel: 'x', id: 'a1', ...req })
   })
 
   it('draftReply resolves on draft_accepted or returns the daemon error', async () => {

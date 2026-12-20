@@ -42,3 +42,5 @@ export const gearIcon = stroke(
 export const copyIcon = stroke('<rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 3.6V3.3A1.3 1.3 0 0 0 9.2 2H3.3A1.3 1.3 0 0 0 2 3.3v5.9a1.3 1.3 0 0 0 1.3 1.3h.3"/>')
 export const checkIcon = stroke('<path d="m3.5 8.4 2.9 2.9 6.1-6.6"/>')
 export const chevronIcon = stroke('<path d="m6 4 4 4-4 4"/>')
+/** A magnifier: take a post apart. */
+export const learnIcon = stroke('<circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/>')

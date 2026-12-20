@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { fillReplyHere, trackContextTarget } from './replyTarget'
+import { fillReplyHere, readStatusPost, trackContextTarget } from './replyTarget'
 
 const POST = `
 <main>
@@ -92,6 +92,38 @@ describe('trackContextTarget', () => {
     expect(read()).toEqual({ sourceUrl: 'https://x.com/eve/status/555', author: 'eve', text: 'Shipping on Fridays is fine actually' })
     rightClick(document.querySelector('#ad div')!)
     expect(read()).toBeNull()
+  })
+})
+
+describe('counts for an analysis', () => {
+  const STATS = `
+    <article id="a">
+      <a href="/SpaceX/status/2134363928826159404">7h</a>
+      <div lang="en" dir="auto">Starship moving to the pad</div>
+      <div role="group" aria-label="视频"></div>
+      <div role="group" aria-label="479 条回复、1801 转帖、14143 次点赞、1636540 次观看"></div>
+      <div role="link"><article id="q"><a href="/q/status/9">1d</a><div lang="en" dir="auto">quoted</div>
+        <div role="group" aria-label="1 reply, 2 likes"></div></article></div>
+    </article>
+    <article id="b"><a href="/sam/status/777">1h</a><div lang="en" dir="auto">a reply</div></article>`
+
+  it('adds the counts X shows only when asked', () => {
+    document.body.innerHTML = STATS
+    const read = trackContextTarget(document)
+    rightClick(document.querySelector('#a [lang]')!)
+    expect(read()).not.toHaveProperty('stats')
+    expect(read(true)).toMatchObject({ author: 'SpaceX', text: 'Starship moving to the pad', stats: '479 条回复、1801 转帖、14143 次点赞、1636540 次观看' })
+  })
+
+  it('reads the post with a given id on its page, with its counts', () => {
+    document.body.innerHTML = STATS
+    expect(readStatusPost(document, '2134363928826159404')).toEqual({
+      sourceUrl: 'https://x.com/SpaceX/status/2134363928826159404', author: 'SpaceX', text: 'Starship moving to the pad',
+      stats: '479 条回复、1801 转帖、14143 次点赞、1636540 次观看',
+    })
+    expect(readStatusPost(document, '777')).toEqual({ sourceUrl: 'https://x.com/sam/status/777', author: 'sam', text: 'a reply' })
+    expect(readStatusPost(document, '9')).toBeNull()
+    expect(readStatusPost(document, '404')).toBeNull()
   })
 })
 

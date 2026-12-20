@@ -34,14 +34,15 @@ function setup(source: Partial<TaskSource> = {}, tasks: StoredTask[] = [opened('
     draft: vi.fn(async (_r: { notes: string; images: string[] }) => ({ ok: true as const, body: 'drafted' })),
     open: vi.fn(async (_r: { text: string; images: { name: string; type: string; data: string }[] }) => ({ ok: true as const, result: 'filled' as const })),
   }
+  const analyze = { fromLink: vi.fn(async (_url: string) => ({ ok: true as const, note: 'analyses/x.md' })) }
   let now = 1000
   const handle = createMessageHandler({
     source: src, conn, refill,
     getSnapshot: async () => ({ tasks }),
-    refresh, bindings, openTab, now: () => now, extensionOrigin: EXT_ORIGIN, compose,
+    refresh, bindings, openTab, now: () => now, extensionOrigin: EXT_ORIGIN, compose, analyze,
   })
   const asPanel = (m: Msg, sender: Sender = { url: `${EXT_ORIGIN}sidepanel.html` }) => handle(m, sender)
-  return { handle: asPanel, raw: handle, compose, refill, src, refresh, openTab, bindings, conn, setNow: (n: number) => { now = n } }
+  return { handle: asPanel, raw: handle, compose, analyze, refill, src, refresh, openTab, bindings, conn, setNow: (n: number) => { now = n } }
 }
 
 describe('task:open', () => {
@@ -304,7 +305,7 @@ describe('task:open race', () => {
     const openTab = vi.fn(async () => { await bindings.bindTab(42, 't1', 1000); return 42 as number | undefined })
     const handle = createMessageHandler({
       source: s.src, conn: s.conn, getSnapshot: async () => ({ tasks: list }), refresh,
-      bindings: { ...bindings, bindTab: async () => {} } as typeof bindings, openTab, now: () => 1000, extensionOrigin: EXT_ORIGIN, compose: s.compose, refill: s.refill,
+      bindings: { ...bindings, bindTab: async () => {} } as typeof bindings, openTab, now: () => 1000, extensionOrigin: EXT_ORIGIN, compose: s.compose, analyze: s.analyze, refill: s.refill,
     })
     // wrap openTab to claim immediately once it is called
     let claimed: unknown
@@ -372,6 +373,17 @@ describe('misc', () => {
     expect(s.src.editText).toHaveBeenCalledWith('t1', 'b', undefined)
     expect(await s.handle({ type: 'task:edit', taskId: 't1', body: 'b', points: 'shorter' })).toEqual({ ok: true })
     expect(s.src.editText).toHaveBeenLastCalledWith('t1', 'b', undefined, 'shorter')
+  })
+})
+
+describe('analyze:link', () => {
+  it('the side panel reaches the analyzer; a page cannot', async () => {
+    const s = setup()
+    expect(await s.handle({ type: 'analyze:link', url: 'https://x.com/a/status/1' })).toEqual({ ok: true, note: 'analyses/x.md' })
+    expect(s.analyze.fromLink).toHaveBeenCalledWith('https://x.com/a/status/1')
+    expect(await s.raw({ type: 'analyze:link', url: 'https://x.com/a/status/1' }, { url: 'https://x.com/home', tab: { id: 1 } }))
+      .toEqual({ ok: false, error: 'Not allowed from a page' })
+    expect(s.analyze.fromLink).toHaveBeenCalledTimes(1)
   })
 })
 

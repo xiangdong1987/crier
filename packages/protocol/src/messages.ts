@@ -12,7 +12,7 @@ export const EXTENSION_IDS: readonly string[] = [EXTENSION_ID]
 /** HTTP path (POST) where the Crier extension fetches a pairing code without a terminal. */
 export const AUTO_PAIR_PATH = '/pair-code'
 
-export { FEATURE_DRAFT_POST, FEATURE_MARK_DONE, MAX_POST_IMAGES, POST_IMAGE_MAX_B64 } from './limits'
+export { FEATURE_ANALYZE_POST, FEATURE_DRAFT_POST, FEATURE_MARK_DONE, MAX_POST_IMAGES, POST_IMAGE_MAX_B64 } from './limits'
 
 export type ExtToDaemon =
   | { type: 'hello'; key: string }
@@ -33,6 +33,11 @@ export type ExtToDaemon =
   | { type: 'draft_post_image'; id: string; index: number; mediaType: 'image/jpeg'; data: string }
   /** Ask the local AI to write a post from the human's notes and the `imageCount` images already sent under `id`. */
   | { type: 'draft_post'; id: string; channel: 'x'; notes: string; imageCount: number }
+  /**
+   * Take apart someone's post into the notes folder (needs FEATURE_ANALYZE_POST). `stats`: the counts X shows.
+   * Answered like draft_reply: draft_accepted, then draft_done with `note`.
+   */
+  | { type: 'analyze_post'; id: string; channel: 'x'; sourceUrl: string; author: string; text: string; stats?: string; translatedFrom?: string }
 
 export type DaemonToExt =
   | { type: 'paired'; key: string }
@@ -46,8 +51,8 @@ export type DaemonToExt =
   | { type: 'image_chunk'; id: string; index: number; seq: number; last: boolean; mime: string; data: string }
   /** A draft_reply was accepted; the result follows later as draft_done. */
   | { type: 'draft_accepted'; id: string }
-  /** Sent on its own when drafting ends: the new task's id, or why it failed. */
-  | { type: 'draft_done'; id: string; ok: boolean; taskId?: string; body?: string; error?: string }
+  /** Sent on its own when drafting ends: the new task's id, or why it failed. `note`: an analysis note's path in the notes folder. */
+  | { type: 'draft_done'; id: string; ok: boolean; taskId?: string; body?: string; note?: string; error?: string }
 
 export const ExtToDaemonSchema: z.ZodType<ExtToDaemon> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('hello'), key: z.string() }),
@@ -69,6 +74,11 @@ export const ExtToDaemonSchema: z.ZodType<ExtToDaemon> = z.discriminatedUnion('t
     type: z.literal('draft_post'), id: z.string().min(1).max(64), channel: z.literal('x'),
     notes: z.string().max(5000), imageCount: z.number().int().min(0).max(MAX_POST_IMAGES),
   }),
+  z.object({
+    type: z.literal('analyze_post'), id: z.string().min(1).max(64), channel: z.literal('x'), sourceUrl: httpUrl,
+    author: z.string().max(100), text: z.string().trim().min(1).max(5000),
+    stats: z.string().max(500).optional(), translatedFrom: z.string().max(100).optional(),
+  }),
 ])
 
 export const DaemonToExtSchema: z.ZodType<DaemonToExt> = z.discriminatedUnion('type', [
@@ -83,5 +93,5 @@ export const DaemonToExtSchema: z.ZodType<DaemonToExt> = z.discriminatedUnion('t
     seq: z.number().int().min(0), last: z.boolean(), mime: z.enum(Object.values(IMAGE_MIME) as [string, ...string[]]), data: z.string(),
   }),
   z.object({ type: z.literal('draft_accepted'), id: z.string() }),
-  z.object({ type: z.literal('draft_done'), id: z.string(), ok: z.boolean(), taskId: z.string().optional(), body: z.string().optional(), error: z.string().optional() }),
+  z.object({ type: z.literal('draft_done'), id: z.string(), ok: z.boolean(), taskId: z.string().optional(), body: z.string().optional(), note: z.string().optional(), error: z.string().optional() }),
 ])

@@ -2,7 +2,7 @@ import { browser } from 'wxt/browser'
 import { t } from '../i18n'
 import { runOnPage, type RunnerDeps } from '../content/runner'
 import { showToast } from '../content/toast'
-import { fillReplyHere, trackContextTarget } from '../content/replyTarget'
+import { fillReplyHere, readStatusPost, trackContextTarget } from '../content/replyTarget'
 import { boxStillHasNotes, readComposer, fillComposer, refillBox, trackComposeTarget, waitForComposer } from '../content/composer'
 import { encodeForAi } from '../core/imageEncode'
 import { xAdapter } from '../platforms/x/adapter'
@@ -64,8 +64,12 @@ export default defineContentScript({
     // Right-click replies (X only): the background asks for the post under the last right-click and shows toasts here.
     const readTarget = xAdapter.matches(location.href) ? trackContextTarget(document) : () => null
     const composeTarget = xAdapter.matches(location.href) ? trackComposeTarget(document) : () => null
-    browser.runtime.onMessage.addListener((msg: { type?: string; images?: { name: string; type: string; data: string }[]; text?: string; notes?: string; sourceUrl?: string; kind?: string; from?: string; to?: string }, _sender, sendResponse) => {
-      if (msg.type === 'crier:target') { sendResponse(readTarget()); return }
+    browser.runtime.onMessage.addListener((msg: { type?: string; images?: { name: string; type: string; data: string }[]; text?: string; notes?: string; sourceUrl?: string; kind?: string; from?: string; to?: string; stats?: boolean; statusId?: string }, _sender, sendResponse) => {
+      if (msg.type === 'crier:target') { sendResponse(readTarget(msg.stats === true)); return }
+      if (msg.type === 'crier:readStatus' && typeof msg.statusId === 'string') {
+        sendResponse(xAdapter.matches(location.href) ? readStatusPost(document, msg.statusId) : null)
+        return
+      }
       if (msg.type === 'crier:composeRead') {
         const c = composeTarget()
         if (!c) { sendResponse(null); return }

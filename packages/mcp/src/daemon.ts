@@ -5,13 +5,14 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
-import { AUTO_PAIR_PATH, EXTENSION_IDS, ExtToDaemonSchema, FEATURE_DRAFT_POST, FEATURE_MARK_DONE, MAX_POST_IMAGES, PROTOCOL_VERSION, TASK_STATUSES, validateTaskInput, type DaemonToExt, type ExtToDaemon, type TaskStatus } from '@crier/protocol'
+import { AUTO_PAIR_PATH, EXTENSION_IDS, ExtToDaemonSchema, FEATURE_ANALYZE_POST, FEATURE_DRAFT_POST, FEATURE_MARK_DONE, MAX_POST_IMAGES, PROTOCOL_VERSION, TASK_STATUSES, validateTaskInput, type DaemonToExt, type ExtToDaemon, type TaskStatus } from '@crier/protocol'
 import { z } from 'zod'
 import { writeJsonAtomic } from './paths.ts'
 import { Pairing, EXTENSION_ID_RE } from './pairing.ts'
 import { TaskStore } from './store.ts'
 import { CHUNK_BYTES, dropImages, pruneImages, readImage, stageImages } from './images.ts'
-import { addPoints, takePoints, vaultContext, writePostedNote } from './vault.ts'
+import { addPoints, readVault, savePatterns, takePoints, vaultContext, writeAnalysisNote, writePostedNote } from './vault.ts'
+import { buildAnalyzePrompt, buildMergePrompt, cleanMarkdown } from './analyze.ts'
 import { buildPostPrompt, parseStreamResult, postCommand, streamError, postStdin, type PostImage } from './post.ts'
 import { buildPrompt, cleanReply, replyCommand, runGenerator } from './reply.ts'
 
@@ -35,6 +36,8 @@ const MAX_PUSH = 20
 const MAX_DRAFTING = 2
 const REPLY_TIMEOUT_MS = 60_000
 const POST_TIMEOUT_MS = 90_000
+/** Per AI call of an analysis (the analysis, then the merge into the patterns file). */
+const ANALYZE_TIMEOUT_MS = 150_000
 const POST_IMAGE_TTL_MS = 30_000
 
 const AgentRequest = z.object({
@@ -75,6 +78,8 @@ export async function startDaemon(opts: {
   generate?: (prompt: string) => Promise<string>
   /** Turns notes and screenshots into post text; defaults to the local AI command (see post.ts). */
   generatePost?: (input: { prompt: string; images: PostImage[] }) => Promise<string>
+  /** Runs one analysis prompt (see analyze.ts); defaults to the local AI command with no tools. */
+  analyze?: (prompt: string) => Promise<string>
 }): Promise<DaemonHandle> {
   const { home } = opts
   const basePort = opts.basePort ?? 47621
@@ -90,6 +95,7 @@ export async function startDaemon(opts: {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+  const analyze = opts.analyze ?? ((prompt: string) => runGenerator(replyCommand(process.env), prompt, { cwd: home, timeoutMs: ANALYZE_TIMEOUT_MS }))
   fs.mkdirSync(home, { recursive: true, mode: 0o700 })
 
   const store = await TaskStore.open(path.join(home, 'tasks.json'), now)
@@ -211,7 +217,7 @@ export async function startDaemon(opts: {
         return
       }
       const ctx = vaultContext(home)
-      const body = cleanReply(await generatePost({ prompt: buildPostPrompt(ctx.voice, m.notes, m.imageCount, ctx.facts), images }))
+      const body = cleanReply(await generatePost({ prompt: buildPostPrompt(ctx.voice, m.notes, m.imageCount, ctx.facts, ctx.patterns), images }))
       done(body ? { ok: true, body } : { ok: false, error: 'the AI returned an empty post' })
     } catch (e) {
       done({ ok: false, error: (e as Error).message })
@@ -241,6 +247,35 @@ export async function startDaemon(opts: {
     }
   }
 
+  /** Take a post apart into a note, then merge the lessons into the patterns file. No task is stored. */
+  async function analyzePost(m: Extract<ExtToDaemon, { type: 'analyze_post' }>) {
+    const done = (r: { ok: boolean; note?: string; error?: string }) => {
+      if (ext) send(ext, { type: 'draft_done', id: m.id, ...r })
+      else if (!r.ok) process.stderr.write(`crier: analysis failed: ${r.error}\n`)
+    }
+    let note: string | null = null
+    try {
+      const ctx = vaultContext(home)
+      const analysis = cleanMarkdown(await analyze(buildAnalyzePrompt(m, ctx.voice)))
+      if (!analysis) { done({ ok: false, error: 'the AI returned an empty analysis' }); return }
+      note = await writeAnalysisNote(home, m, analysis, now())
+      if (!note) { done({ ok: false, error: 'no notes folder' }); return }
+      try {
+        const merged = cleanMarkdown(await analyze(buildMergePrompt(ctx.patterns, analysis)))
+        if (!merged) throw new Error('the AI returned an empty file')
+        await savePatterns(home, merged)
+      } catch (e) {
+        done({ ok: false, note, error: `saved the analysis, but the patterns file was not updated: ${(e as Error).message}` })
+        return
+      }
+      done({ ok: true, note })
+    } catch (e) {
+      done({ ok: false, ...(note ? { note } : {}), error: (e as Error).message })
+    } finally {
+      drafting.delete(`analyze:${m.sourceUrl}`)
+    }
+  }
+
   // ---------- /ext ----------
   async function handleExtAction(ws: WebSocket, m: ExtToDaemon) {
     let r: Awaited<ReturnType<TaskStore['transition']>>
@@ -258,6 +293,17 @@ export async function startDaemon(opts: {
         drafting.add(m.sourceUrl)
         send(ws, { type: 'draft_accepted', id: m.id })
         void draftReply(m)
+        return
+      }
+      case 'analyze_post': {
+        const key = `analyze:${m.sourceUrl}`
+        const refuse = !readVault(home) ? 'set a notes folder first: crier-mcp vault <folder>'
+          : drafting.has(key) ? 'already analyzing this post'
+          : drafting.size >= MAX_DRAFTING ? 'too many drafts running; try again shortly' : null
+        if (refuse) { send(ws, { type: 'error', code: 'bad_request', message: refuse }); return }
+        drafting.add(key)
+        send(ws, { type: 'draft_accepted', id: m.id })
+        void analyzePost(m)
         return
       }
       case 'draft_post_image': {
@@ -385,7 +431,7 @@ export async function startDaemon(opts: {
           clearTimeout(authTimer)
           if (ext && ext !== ws) ext.close(4000, 'replaced')
           ext = ws
-          send(ws, { type: 'welcome', protocolVersion: PROTOCOL_VERSION, features: [FEATURE_DRAFT_POST, FEATURE_MARK_DONE] })
+          send(ws, { type: 'welcome', protocolVersion: PROTOCOL_VERSION, features: [FEATURE_DRAFT_POST, FEATURE_MARK_DONE, FEATURE_ANALYZE_POST] })
           send(ws, snapshot())
           heartbeat = setInterval(() => send(ws, { type: 'ping' }), heartbeatMs)
           return

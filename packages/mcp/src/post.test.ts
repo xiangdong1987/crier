@@ -26,6 +26,13 @@ describe('post', () => {
     expect(buildPostPrompt(null, 'n', 0)).not.toContain('<facts>')
     expect(buildPostPrompt(null, 'n', 0)).toMatch(/do not search for it or guess/)
   })
+  it('follows the patterns file when there is one', () => {
+    const p = buildPostPrompt(null, 'notes', 0, null, '- Lead with a number.')
+    expect(p).toContain('<patterns>\n- Lead with a number.\n</patterns>')
+    expect(p).toMatch(/Follow the patterns that fit these notes/)
+    expect(buildPostPrompt(null, 'notes', 0, null)).not.toContain('<patterns>')
+  })
+
   it('stdin puts images before the text', () => {
     const line = postStdin('hi', [{ mediaType: 'image/jpeg', data: 'QQ==' }])
     expect(line.endsWith('\n')).toBe(true)

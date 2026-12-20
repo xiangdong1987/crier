@@ -7,6 +7,7 @@ import { applySnapshot, type SnapshotStore, type Snapshot } from '../background/
 import { createReplyMenu, type ReplyTarget } from '../background/replyMenu'
 import { createComposeMenu } from '../background/composeMenu'
 import { createPanelCompose } from '../background/panelCompose'
+import { createAnalyzer } from '../background/analyzer'
 import { t } from '../i18n'
 import { createDaemonConnection, type ConnectionDeps } from '../connection/client'
 import { createDaemonSource } from '../core/source'
@@ -16,6 +17,7 @@ import type { StoredTask } from '@crier/protocol'
 const RECONNECT_ALARM = 'crier-reconnect'
 const REPLY_MENU = 'crier-reply'
 const COMPOSE_MENU = 'crier-compose'
+const ANALYZE_MENU = 'crier-analyze'
 const X_PAGES = ['https://x.com/*', 'https://twitter.com/*']
 
 // Everything runs inside main(): WXT imports this module at build time in Node.
@@ -98,31 +100,63 @@ export default defineBackground(() => {
       id: COMPOSE_MENU, title: t('menuCompose'), contexts: ['editable'],
       documentUrlPatterns: X_PAGES,
     })
+    browser.contextMenus.create({
+      id: ANALYZE_MENU, title: t('menuAnalyze'), contexts: ['all'],
+      documentUrlPatterns: X_PAGES,
+    })
     await browser.alarms.create(RECONNECT_ALARM, { periodInMinutes: 0.5 })
   }
+
+  const waitLoaded = (tabId: number, timeoutMs: number) => new Promise<boolean>((resolve) => {
+    let done = false
+    const finish = (v: boolean) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      browser.tabs.onUpdated.removeListener(onUpdated)
+      resolve(v)
+    }
+    const onUpdated = (id: number, change: { status?: string }) => {
+      if (id === tabId && change.status === 'complete') finish(true)
+    }
+    const timer = setTimeout(() => finish(false), timeoutMs)
+    browser.tabs.onUpdated.addListener(onUpdated)
+    browser.tabs.get(tabId).then((tab) => { if (tab.status === 'complete') finish(true) }, () => finish(false))
+  })
 
   const panelCompose = createPanelCompose({
     connected: () => conn.state() === 'connected',
     supports: (f) => conn.supports(f),
     draftPost: (req) => conn.draftPost(req),
     openTab: async (url) => (await browser.tabs.create({ url })).id,
-    waitLoaded: (tabId, timeoutMs) => new Promise<boolean>((resolve) => {
-      let done = false
-      const finish = (v: boolean) => {
-        if (done) return
-        done = true
-        clearTimeout(timer)
-        browser.tabs.onUpdated.removeListener(onUpdated)
-        resolve(v)
-      }
-      const onUpdated = (id: number, change: { status?: string }) => {
-        if (id === tabId && change.status === 'complete') finish(true)
-      }
-      const timer = setTimeout(() => finish(false), timeoutMs)
-      browser.tabs.onUpdated.addListener(onUpdated)
-      browser.tabs.get(tabId).then((tab) => { if (tab.status === 'complete') finish(true) }, () => finish(false))
-    }),
+    waitLoaded,
     load: (tabId, req) => browser.tabs.sendMessage(tabId, { type: 'crier:composeLoad', ...req }) as Promise<true | 'copied' | false>,
+    setTimer: (fn, ms) => {
+      const h = setTimeout(fn, ms)
+      return () => clearTimeout(h)
+    },
+    newId: () => crypto.randomUUID(),
+  })
+
+  const toast = async (tabId: number, text: string, kind?: 'busy' | 'ok') => {
+    const shown = await browser.tabs.sendMessage(tabId, { type: 'crier:toast', text, kind }).catch(() => false)
+    if (shown !== true) {
+      await browser.notifications.create({
+        type: 'basic', iconUrl: browser.runtime.getURL('/icon/128.png' as never), title: 'Crier', message: text,
+      }).catch(() => {})
+    }
+  }
+
+  const analyzer = createAnalyzer({
+    connected: () => conn.state() === 'connected',
+    supports: (f) => conn.supports(f),
+    analyzePost: (req) => conn.analyzePost(req),
+    getTarget: (tabId) => browser.tabs.sendMessage(tabId, { type: 'crier:target', stats: true }) as Promise<ReplyTarget | null>,
+    toast,
+    openTab: async (url) => (await browser.tabs.create({ url, active: false })).id,
+    waitLoaded,
+    readStatus: (tabId, statusId) => browser.tabs.sendMessage(tabId, { type: 'crier:readStatus', statusId }) as Promise<ReplyTarget | null>,
+    closeTab: async (tabId) => { await browser.tabs.remove(tabId) },
     setTimer: (fn, ms) => {
       const h = setTimeout(fn, ms)
       return () => clearTimeout(h)
@@ -140,18 +174,10 @@ export default defineBackground(() => {
     now: () => Date.now(),
     extensionOrigin: browser.runtime.getURL('/' as never),
     compose: panelCompose,
+    analyze: analyzer,
     refill: async (tabId, from, to) =>
       (await browser.tabs.sendMessage(tabId, { type: 'crier:refill', from, to }).catch(() => false)) === true,
   })
-
-  const toast = async (tabId: number, text: string, kind?: 'busy' | 'ok') => {
-    const shown = await browser.tabs.sendMessage(tabId, { type: 'crier:toast', text, kind }).catch(() => false)
-    if (shown !== true) {
-      await browser.notifications.create({
-        type: 'basic', iconUrl: browser.runtime.getURL('/icon/128.png' as never), title: 'Crier', message: text,
-      }).catch(() => {})
-    }
-  }
 
   const replyMenu = createReplyMenu({
     getTarget: (tabId) => browser.tabs.sendMessage(tabId, { type: 'crier:target' }) as Promise<ReplyTarget | null>,
@@ -189,11 +215,13 @@ export default defineBackground(() => {
     void replyMenu.onDone(m).catch(() => {})
     void composeMenu.onDone(m).catch(() => {})
     panelCompose.onDone(m)
+    analyzer.onDone(m)
   })
   browser.contextMenus.onClicked.addListener((info, tab) => {
     if (tab?.id === undefined) return
     if (info.menuItemId === REPLY_MENU) void replyMenu.onClick(tab.id).catch(() => {})
     else if (info.menuItemId === COMPOSE_MENU) void composeMenu.onClick(tab.id).catch(() => {})
+    else if (info.menuItemId === ANALYZE_MENU) void analyzer.onMenu(tab.id).catch(() => {})
   })
 
   browser.runtime.onMessage.addListener((msg: Msg, sender, sendResponse) => {
