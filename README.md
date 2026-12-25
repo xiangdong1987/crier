@@ -195,6 +195,15 @@ The smoke test starts a real `crier-mcp` and daemon in a temporary `CRIER_HOME`,
 
 Versions come from commit messages (`feat:` → minor, `fix:` → patch while below 1.0). [release-please](https://github.com/googleapis/release-please) keeps a release PR open on `main` with the next version and changelog; merging it tags `vX.Y.Z`, creates the GitHub Release, publishes `crier-mcp` to npm (with provenance) and attaches the extension zips (`-dev` to load unpacked, `-store` for the Chrome Web Store). See [RELEASING.md](RELEASING.md) for the one-time setup.
 
+## Sponsor / Donate
+
+Crier is free and open source. If it is useful to you, consider supporting the project:
+
+- **[Buy Me a Coffee](https://buymeacoffee.com/xiangdong14)**: one-time or monthly support
+- **Alipay (支付宝)**: scan the code
+
+  <img src="docs/alipay.jpg" width="180" alt="Alipay donation QR code" />
+
 ## License
 
 MIT
