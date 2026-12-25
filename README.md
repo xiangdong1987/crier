@@ -23,7 +23,7 @@ Crier lets your local AI draft marketing posts and hand them to you for posting.
 
 ## Install
 
-1. **Install the extension.** From the Chrome Web Store (listing coming soon), or download `crier-extension-<version>-dev.zip` from the [latest release](https://github.com/xiangdong1987/crier/releases/latest), unzip it, open `chrome://extensions`, turn on Developer mode, choose "Load unpacked" and select the unzipped folder.
+1. **Install the extension.** From the [Chrome Web Store](https://chromewebstore.google.com/detail/crier/miifppmoalhfofecegddgdjmgcfllcna), or download `crier-extension-<version>-dev.zip` from the [latest release](https://github.com/xiangdong1987/crier/releases/latest), unzip it, open `chrome://extensions`, turn on Developer mode, choose "Load unpacked" and select the unzipped folder.
 2. **Run one command** (needs Node 20+):
 
    ```sh

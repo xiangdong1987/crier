@@ -817,15 +817,19 @@ describe('auto pairing over HTTP', () => {
   const ask = (headers: Record<string, string>, method = 'POST') =>
     fetch(`http://127.0.0.1:${daemon!.port}/pair-code`, { method, headers })
 
-  it('hands the Crier extension a code that pairs it', async () => {
+  it.each([
+    ['development build', 'hffkcogcdjkdefihffnankihckimdpil'],
+    ['Chrome Web Store build', 'miifppmoalhfofecegddgdjmgcfllcna'],
+  ])('hands the Crier extension (%s) a code that pairs it', async (_build, extensionId) => {
     await start()
-    const r = await ask({ Origin: CRIER })
+    const origin = `chrome-extension://${extensionId}`
+    const r = await ask({ Origin: origin })
     expect(r.status).toBe(200)
     expect(r.headers.get('access-control-allow-origin')).toBeNull()
     const { code } = await r.json()
     expect(code).toMatch(/^\d{6}$/)
-    const e = await client('/ext', { Origin: CRIER })
-    e.send({ type: 'pair', code, extensionId: 'hffkcogcdjkdefihffnankihckimdpil' })
+    const e = await client('/ext', { Origin: origin })
+    e.send({ type: 'pair', code, extensionId })
     expect(await e.next()).toMatchObject({ type: 'paired' })
   })
 
