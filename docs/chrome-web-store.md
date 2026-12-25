@@ -99,4 +99,4 @@ Crier 不会做的事
 
 ## After approval
 
-Put the store's extension ID into `EXTENSION_IDS` in `packages/protocol/src/messages.ts` and release, so the store build pairs by itself. Until then the store build can still pair by hand (`npx -y crier-mcp pair`).
+The [listing](https://chromewebstore.google.com/detail/crier/miifppmoalhfofecegddgdjmgcfllcna) is live. Its ID (`miifppmoalhfofecegddgdjmgcfllcna`) is in `EXTENSION_IDS` in `packages/protocol/src/messages.ts`, so the store build pairs by itself. The ID does not change when a new version is uploaded.
